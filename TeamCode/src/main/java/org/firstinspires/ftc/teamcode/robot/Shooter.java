@@ -19,9 +19,9 @@ public class Shooter {
     public static final String FLYWHEEL = "Flywheel";
     public static final String STARTED = "started";
     public static final String INITIALIZED = "initialized";
-    private static final int SHOOTER_FLYWHEEL_DIRECTION = -1; // with unspecified motor, negative power moves the wheel clockwise
     private final DcMotorEx flywheel;
     private final Servo fireServo;
+    private final int flywheelVelocitySign;
 
     private boolean initialized = false;
 
@@ -70,8 +70,14 @@ public class Shooter {
     private final ElapsedTime faultTimer = new ElapsedTime();
 
     public Shooter(DcMotorEx flywheel, Servo fireServo) {
+        this(flywheel, fireServo, RobotBase.RobotId.UNKNOWN);
+    }
+
+    Shooter(DcMotorEx flywheel, Servo fireServo, RobotBase.RobotId robotId) {
         this.flywheel = flywheel;
         this.fireServo = fireServo;
+        // BetaBot's corrected encoder harness reports positive counts in its firing direction.
+        flywheelVelocitySign = robotId == RobotBase.RobotId.BETABOT ? 1 : -1;
         // Keep the config-default direction (FORWARD): verified on the robot
         // 2026-11-14 via the servo-bench test — 0.15 = open/fire, 0.45 = closed/rest.
         // A REVERSE override here mirrors both ends and the servo will not hold fire.
@@ -123,6 +129,10 @@ public class Shooter {
         static double I = 3;
         static double D = 0;
         static double F = 0;
+
+        public static void applyVelocityCoefficients(DcMotorEx motor) {
+            motor.setVelocityPIDFCoefficients(P, I, D, F);
+        }
     }
 
     private void logMotorAttributes(DcMotorEx flywheel, TelemetryMirror telemetryMirror)
@@ -233,7 +243,7 @@ public class Shooter {
     public void startFlywheel(TelemetryMirror telemetryMirror, double power) {
         power = Range.clip(power, minFlywheelPower, maxFlywheelPower);  // com.qualcomm.robotcore.util.Range
         telemetryMirror.addData(FLYWHEEL, power);
-        this.targetVelocity = power * flywheelSpeedRpm * FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION * SHOOTER_FLYWHEEL_DIRECTION;
+        this.targetVelocity = power * flywheelSpeedRpm * FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION * flywheelVelocitySign;
         telemetryMirror.addData("use_encoder",use_encoder);
         if (use_encoder) {
             telemetryMirror.addData("Target Velocity: ", targetVelocity);

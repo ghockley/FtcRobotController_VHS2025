@@ -411,7 +411,7 @@ public class ShooterFlywheelFailsafeTest {
         startTime.setLong(timer, System.nanoTime() - Math.round(ms * 1_000_000.0));
     }
 
-    /** Runs the real public spool-up path: sets targetVelocity via production math (negative sign) and commands the motor. */
+    /** Runs the production spool-up path and records its motor command. */
     private void startFlywheelAtPower(double power) {
         shooter.startFlywheel(new SilentMirror(), power);
     }
@@ -423,17 +423,32 @@ public class ShooterFlywheelFailsafeTest {
     class Healthy {
 
         @Test
-        @DisplayName("velocity matching a negative target never disengages the encoder")
+        @DisplayName("AlphaBot commands negative velocity and accepts matching feedback")
         public void matchingVelocityNeverDisengagesEncoder() throws Exception {
+            shooter = new Shooter(motor, new FakeServo(), RobotBase.RobotId.ALPHABOT);
             startFlywheelAtPower(0.8);
             assertTrue(targetVelocity() < 0,
-                    "production wiring (SHOOTER_FLYWHEEL_DIRECTION = -1) commands a negative target");
+                    "the default wiring commands a negative target");
             motor.velocity = targetVelocity();
 
             atMillis(10 * STALL_MS);
             failsafeLoop();
 
             assertTrue(encoderInUse(), "healthy flywheel must never trip the failsafe");
+        }
+
+        @Test
+        @DisplayName("BetaBot commands positive velocity and accepts matching feedback")
+        public void betaBotPositiveVelocityKeepsEncoderEngaged() throws Exception {
+            shooter = new Shooter(motor, new FakeServo(), RobotBase.RobotId.BETABOT);
+            startFlywheelAtPower(0.76);
+            assertEquals(1565.50, motor.commandedVelocity, 0.01);
+            motor.velocity = motor.commandedVelocity;
+
+            atMillis(10 * STALL_MS);
+            failsafeLoop();
+
+            assertTrue(encoderInUse());
         }
 
         @Test

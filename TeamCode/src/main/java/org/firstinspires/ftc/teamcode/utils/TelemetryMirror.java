@@ -5,6 +5,8 @@ import com.bylazar.telemetry.TelemetryManager;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 
+import java.util.Set;
+
 /**
  * Class that can mirror telemetry data between panels and FTC.
  * Why not use JoinedTelemetry? To avoid hard dependencies on panels throughout our code.
@@ -14,6 +16,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 public class TelemetryMirror {
     private TelemetryManager panelsTelemetry = null;
     private Telemetry ftcTelemetry =  null;
+    private Set<String> driverStationKeys;
 
     private boolean usePanels() {
         return panelsTelemetry != null;
@@ -30,8 +33,22 @@ public class TelemetryMirror {
         ftcTelemetry = telemetry;
     }
 
+    public void setDriverStationKeys(Set<String> keys) {
+        driverStationKeys = keys;
+    }
+
+    private boolean showOnDriverStation(String key) {
+        return driverStationKeys == null || driverStationKeys.contains(key);
+    }
+
     public void addData(String key, String value) {
-        ftcTelemetry.addData(key, value);
+        addData(key, value, value);
+    }
+
+    public void addData(String key, String value, String driverStationValue) {
+        if (showOnDriverStation(key)) {
+            ftcTelemetry.addData(key, driverStationValue);
+        }
 
         if (usePanels()) {
             panelsTelemetry.addData(key, value);
@@ -39,7 +56,9 @@ public class TelemetryMirror {
     }
 
     public void addData(String key, Object value) {
-        ftcTelemetry.addData(key, value);
+        if (showOnDriverStation(key)) {
+            ftcTelemetry.addData(key, value);
+        }
 
         if (usePanels()) {
             panelsTelemetry.addData(key, value);

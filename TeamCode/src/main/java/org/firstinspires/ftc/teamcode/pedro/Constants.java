@@ -16,6 +16,7 @@ import com.pedropathing.revhub.localizers.ThreeWheelLocalizer;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
 
 public class Constants {
@@ -49,12 +50,13 @@ public class Constants {
         c.leftEncoderName.set("frontLeft");
         c.rightEncoderName.set("frontRight");
         c.strafeEncoderName.set("backLeft");
-        c.leftPodY.set(2.625);
-        c.rightPodY.set(-3.0);
-        c.strafePodX.set(7.25);
+        // Tape offsets from the wheel-center midpoint: +X forward, +Y left.
+        c.leftPodY.set(DistanceUnit.INCH.fromCm(6.92));
+        c.rightPodY.set(DistanceUnit.INCH.fromCm(-7.59));
+        c.strafePodX.set(DistanceUnit.INCH.fromCm(-18.25));
         c.forwardTicksToInches.set(0.0019179912279850189);
         c.strafeTicksToInches.set(0.00198);
-        c.turnTicksToRadians.set(0.0023111587484619923);
+        c.turnTicksToRadians.set(0.0019873); // Turn calibration: 418.66° reported over one physical revolution.
         c.leftEncoderDirection.set(Encoder.REVERSE);
         c.rightEncoderDirection.set(Encoder.REVERSE);
         c.strafeEncoderDirection.set(Encoder.FORWARD);

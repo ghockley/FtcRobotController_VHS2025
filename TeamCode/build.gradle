@@ -82,8 +82,8 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.8.1'
     androidTestImplementation 'org.junit.jupiter:junit-jupiter:5.8.1'
 
-    implementation("org.jetbrains.kotlin:kotlin-stdlib") { version { strictly("2.4.0") } }
-    implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8") { version { strictly("2.4.0") } }
+    implementation("org.jetbrains.kotlin:kotlin-stdlib") { version { strictly("2.4.10") } }
+    implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8") { version { strictly("2.4.10") } }
 
     errorprone 'com.google.errorprone:error_prone_core:2.42.0'
     errorproneProcessor 'com.google.errorprone:error_prone_core:2.42.0'

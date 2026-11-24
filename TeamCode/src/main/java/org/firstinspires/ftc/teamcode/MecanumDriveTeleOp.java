@@ -1,10 +1,14 @@
 package org.firstinspires.ftc.teamcode;
 
-import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
+import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
+
+import java.util.Locale;
+import java.util.Set;
 
 @TeleOp(name= MecanumDriveTeleOp.TELE_OP, group="Iterative Opmode")
 public class MecanumDriveTeleOp extends PanelsOpMode {
@@ -12,6 +16,8 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     public static final String TELE_OP = "TeleOp";
 
     private static final boolean USE_PANELS = true;
+    private static final Set<String> DRIVER_STATION_KEYS = Set.of("COMMAND", "Pedro", "Drive", "X/Y Hold", "Pose",
+            "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
 
     private RobotBase robotBase;
 
@@ -24,23 +30,38 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.addData(TELE_OP, "initialized");
         telemetryMirror.update();
 
-        robotBase = RobotBase.getInstance(hardwareMap);
+        robotBase = RobotBase.createForTeleOp(hardwareMap, enableTurnPositionHold());
         follower = robotBase.getFollower();
+        follower.setPose(new Poses(Poses.Alliance.BLUE).get(Poses.NamedPose.LOWER_WALL_START));
         super.init();
+    }
+
+    protected boolean enableTurnPositionHold() {
+        return false;
     }
 
     @Override
     public void start() {
         telemetryMirror.setTelemetry(telemetry);
+        telemetryMirror.setDriverStationKeys(DRIVER_STATION_KEYS);
     }
 
     @Override
     public void loop() {
+        telemetryMirror.addData("COMMAND", String.format(Locale.ROOT,
+                "X %+.2f Y %+.2f L/R %+.2f LT %.2f RT %.2f",
+                gamepad1.left_stick_x, 0.0 - gamepad1.left_stick_y,
+                gamepad1.right_stick_x, gamepad1.left_trigger, gamepad1.right_trigger));
+        // Apply the queued drive command in the same order as the working TeleOp build.
         follower.update();
         robotBase.run(gamepad1, gamepad2, telemetryMirror);
-        telemetryMirror.addData("x", follower.pose().x());
-        telemetryMirror.addData("y", follower.pose().y());
-        telemetryMirror.addData("heading", Math.toDegrees(follower.pose().heading()));
+        Pose pose = follower.pose();
+        double heading = Math.toDegrees(pose.heading());
+        telemetryMirror.addData("Pose", String.format(Locale.ROOT, "X %.2f Y %.2f H %.1f deg",
+                pose.x(), pose.y(), heading));
+        telemetryMirror.addData("x", pose.x());
+        telemetryMirror.addData("y", pose.y());
+        telemetryMirror.addData("heading", heading);
         telemetryMirror.update();
         super.loop();
     }

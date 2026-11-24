@@ -2,11 +2,16 @@ package org.firstinspires.ftc.teamcode.robot;
 
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose; // FIX: Correct Pedro 3 package path
+import com.pedropathing.math.Velocity;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.Gamepad;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.teamcode.utils.DButton;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
+
+import java.util.Locale;
 
 /**
  * Implements a mecanum drive using Pedro Pathing's drive API.
@@ -17,7 +22,20 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     public static final String SUBSYSTEM_NAME = "PedroMecanumDrive";
     public static final double TURN_MAX_SPEED = 0.5;
     private static final String STOPPED = "Stopped";
+    private static final int RAMP_STEP_MS = 200;
+    private static final int MAX_RAMP_MS = 800;
+    private static final double MAX_RAMP_STEP_SECONDS = 0.05;
+    private static final double TURN_HOLD_STICK_THRESHOLD = 0.05;
+    private static final double TURN_HOLD_TRANSLATION_THRESHOLD = 0.01;
+    private static final double TURN_HOLD_MAX_START_SPEED_INCHES_PER_SECOND = 1.0;
+    private static final double TURN_HOLD_MAX_START_ANGULAR_SPEED = Math.toRadians(5);
+    private static final double TURN_HOLD_SETTLE_SECONDS = 0.20;
+    private static final double TURN_HOLD_TOLERANCE_INCHES = 0.25;
+    private static final double TURN_HOLD_GAIN = 0.04;
+    private static final double TURN_HOLD_MAX_CORRECTION = 0.12;
     private final Follower follower;
+    private final boolean turnPositionHoldAvailable;
+    private final TurnPositionHold turnPositionHold = new TurnPositionHold();
     private final DcMotor frontLeft;
     private final DcMotor frontRight;
     private final DcMotor backLeft;
@@ -28,14 +46,23 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private final DButton dpadRight = new DButton();
     private final DButton dpadDown = new DButton();
     private final DButton dpadLeft = new DButton();
+    private final DButton rampSlower = new DButton();
+    private final DButton rampFaster = new DButton();
+    private final ElapsedTime driveTimer = new ElapsedTime();
 
     private double driveSpeedModifier = 1.0;
+    private int rampTimeMs = 400;
+    private double forwardCommand;
+    private double strafeCommand;
+    private double turnCommand;
     private boolean initialized = false;
     private final boolean ROBOT_CENTRIC_DRIVE = true;
 
     public PedroPathingMecanumDrive(DcMotor frontLeft, DcMotor frontRight,
-                                    DcMotor backLeft, DcMotor backRight, Follower follower) {
+                                    DcMotor backLeft, DcMotor backRight, Follower follower,
+                                    boolean turnPositionHoldAvailable) {
         this.follower = follower;
+        this.turnPositionHoldAvailable = turnPositionHoldAvailable;
         this.frontLeft = frontLeft;
         this.frontRight = frontRight;
         this.backLeft = backLeft;
@@ -54,6 +81,7 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             // FIX: Uses standard Pedro 3 positioning method
             follower.setPose(startingPose);
         }
+        driveTimer.reset();
         this.initialized = true;
         telemetryMirror.addData(SUBSYSTEM_NAME, "Initialized");
     }
@@ -67,22 +95,127 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         follower.update();
 
         double driveSpeed = getDriveSpeed(driveGamepad);
-        double forwardSpeed = -driveGamepad.left_stick_y * driveSpeed;
-        double strafeSpeed = -driveGamepad.left_stick_x * driveSpeed;
-        double turnSpeed = TURN_MAX_SPEED * -driveGamepad.right_stick_x * driveSpeed;
+        updateRampTime(driveGamepad);
+        // Clamp the time step so a stalled loop cannot jump directly to the stick target.
+        double elapsedSeconds = Math.min(driveTimer.seconds(), MAX_RAMP_STEP_SECONDS);
+        driveTimer.reset();
 
         holdButton.update(driveGamepad.left_trigger != 0);
 
         if (holdButton.isHeld()) {
             this.hold();
+            telemetryMirror.addData("Pedro", "HOLD (left trigger)");
         } else {
-            // FIX: Standard manual driving input vector for TeleOp
-            follower.manual(forwardSpeed, strafeSpeed, turnSpeed);
+            boolean turnHoldArmed = turnPositionHoldAvailable && driveGamepad.right_trigger > 0.5
+                    && Math.hypot(driveGamepad.left_stick_x, driveGamepad.left_stick_y) <= TURN_HOLD_STICK_THRESHOLD;
+            boolean turnRequested = Math.abs(driveGamepad.right_stick_x) > TURN_HOLD_STICK_THRESHOLD;
+            // Off allows the full stick change, including a reversal, in one loop.
+            double maxChange = rampTimeMs == 0 ? Double.POSITIVE_INFINITY : elapsedSeconds * 1000.0 / rampTimeMs;
+            double forwardTarget = turnHoldArmed ? 0.0 : -driveGamepad.left_stick_y * driveSpeed;
+            double strafeTarget = turnHoldArmed ? 0.0 : -driveGamepad.left_stick_x * driveSpeed;
+            double forwardDelta = forwardTarget - forwardCommand;
+            double strafeDelta = strafeTarget - strafeCommand;
+            double translationDelta = Math.hypot(forwardDelta, strafeDelta);
+            double fraction = translationDelta > maxChange ? maxChange / translationDelta : 1.0;
+            forwardCommand += forwardDelta * fraction;
+            strafeCommand += strafeDelta * fraction;
+            // Ramp in units of full turn authority. The preset and turn ceiling are separate limits.
+            double turnLimit = Math.min(driveSpeed, TURN_MAX_SPEED) / TURN_MAX_SPEED;
+            double turnTarget = turnHoldArmed && !turnRequested ? 0.0 : -driveGamepad.right_stick_x * turnLimit;
+            turnCommand += Range.clip(turnTarget - turnCommand, -maxChange, maxChange);
+            turnCommand = Range.clip(turnCommand, -turnLimit, turnLimit);
+            driveWithTurnHold(turnHoldArmed, turnRequested, elapsedSeconds, telemetryMirror);
         }
 
-        telemetryMirror.addData(SUBSYSTEM_NAME + " FWD speed", forwardSpeed);
-        telemetryMirror.addData(SUBSYSTEM_NAME + " STRAFE speed", strafeSpeed);
-        telemetryMirror.addData(SUBSYSTEM_NAME + " TURN speed", turnSpeed);
+        telemetryMirror.addData("Drive command limit", Math.round(driveSpeed * 100) + "%");
+        String rampSetting = rampTimeMs == 0 ? "Off" : rampTimeMs + " ms";
+        telemetryMirror.addData("Drive ramp (LB slower / RB faster)", rampSetting);
+        telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / ramp " + rampSetting);
+    }
+
+    private void driveWithTurnHold(boolean armed, boolean turnRequested, double elapsedSeconds,
+                                   TelemetryMirror telemetryMirror) {
+        Pose pose = null;
+        Pose target = null;
+        String status = "Off";
+        double measuredSpeed = Double.NaN;
+        if (armed) {
+            Velocity velocity = follower.velocity();
+            measuredSpeed = velocity == null ? Double.NaN : Math.hypot(velocity.vx, velocity.vy);
+            double angularSpeed = velocity == null ? Double.NaN : Math.abs(velocity.omega);
+            boolean validVelocity = Double.isFinite(measuredSpeed) && Double.isFinite(angularSpeed);
+            pose = validVelocity ? follower.pose() : null;
+            boolean settled = measuredSpeed <= TURN_HOLD_MAX_START_SPEED_INCHES_PER_SECOND
+                    && angularSpeed <= TURN_HOLD_MAX_START_ANGULAR_SPEED
+                    && Math.hypot(forwardCommand, strafeCommand) <= TURN_HOLD_TRANSLATION_THRESHOLD;
+            target = turnPositionHold.update(pose, turnRequested, settled, elapsedSeconds);
+            status = target != null ? "Active" : turnPositionHold.ready() ? "Ready" : "Center sticks and let bot settle";
+            telemetryMirror.addData("Turn hold measured speed (in/s)", measuredSpeed);
+        } else {
+            turnPositionHold.reset();
+        }
+        if (turnPositionHoldAvailable) {
+            telemetryMirror.addData("Turn position hold (hold gamepad 1 RT)", status);
+        }
+
+        if (target == null) {
+            driveManually(forwardCommand, strafeCommand, TURN_MAX_SPEED * turnCommand, telemetryMirror);
+            if (turnPositionHoldAvailable) {
+                String displayStatus = armed && !turnPositionHold.ready() ? "Settling" : status;
+                telemetryMirror.addData("X/Y Hold", Double.isFinite(measuredSpeed)
+                        ? String.format(Locale.ROOT, "%s / %.2f in/s", displayStatus, measuredSpeed) : displayStatus);
+            }
+            return;
+        }
+        double errorX = target.x() - pose.x();
+        double errorY = target.y() - pose.y();
+        double distance = Math.hypot(errorX, errorY);
+        double correction = Range.clip((distance - TURN_HOLD_TOLERANCE_INCHES) * TURN_HOLD_GAIN,
+                0.0, TURN_HOLD_MAX_CORRECTION);
+        double scale = distance > 0.0 ? correction / distance : 0.0;
+        double cos = Math.cos(pose.heading());
+        double sin = Math.sin(pose.heading());
+        // Rotate the field error into the robot's forward and strafe axes.
+        double forward = scale * (cos * errorX + sin * errorY);
+        double strafe = scale * (-sin * errorX + cos * errorY);
+        driveManually(forward, strafe, TURN_MAX_SPEED * turnCommand, telemetryMirror);
+        telemetryMirror.addData("X/Y Hold", String.format(Locale.ROOT, "Active / err %.2f in", distance));
+        telemetryMirror.addData("Turn hold error (in)", distance);
+        telemetryMirror.addData("Turn hold forward correction", forward);
+        telemetryMirror.addData("Turn hold strafe correction", strafe);
+    }
+
+    void runTargeting(Gamepad trackingGamepad, TelemetryMirror telemetryMirror) {
+        if (!initialized) {
+            init(telemetryMirror, null);
+        }
+        follower.update();
+        resetDriveCommands();
+        driveTimer.reset();
+        double turnSpeed = -TURN_MAX_SPEED * trackingGamepad.right_stick_x;
+        driveManually(0, 0, turnSpeed, telemetryMirror);
+    }
+
+    private void driveManually(double forward, double strafe, double turn, TelemetryMirror telemetryMirror) {
+        follower.manual(forward, strafe, turn);
+        telemetryMirror.addData("Pedro", String.format(Locale.ROOT,
+                "FWD %+.2f STR %+.2f TURN %+.2f", forward, strafe, turn));
+    }
+
+    private void updateRampTime(Gamepad gamepad) {
+        rampSlower.update(gamepad.left_bumper);
+        rampFaster.update(gamepad.right_bumper);
+        if (rampSlower.pressed() != rampFaster.pressed()) {
+            int adjustment = rampSlower.pressed() ? RAMP_STEP_MS : -RAMP_STEP_MS;
+            rampTimeMs = Range.clip(rampTimeMs + adjustment, 0, MAX_RAMP_MS);
+        }
+    }
+
+    private void resetDriveCommands() {
+        turnPositionHold.reset();
+        forwardCommand = 0.0;
+        strafeCommand = 0.0;
+        turnCommand = 0.0;
     }
 
     private double getDriveSpeed(Gamepad driveGamepad) {
@@ -111,13 +244,51 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
 
     @Override
     public void stop(TelemetryMirror telemetryMirror) {
-        follower.manual(0, 0, 0);
-        stopMotors();
+        resetDriveCommands();
+        try {
+            follower.manual(0, 0, 0);
+        } finally {
+            stopMotors();
+        }
         telemetryMirror.addData(SUBSYSTEM_NAME, STOPPED);
     }
 
     public void hold() {
+        resetDriveCommands();
         // FIX: Modernized to use native .hold() and .pose() mapping
         follower.hold(follower.pose());
+    }
+
+    static final class TurnPositionHold {
+        private double stationarySeconds;
+        private Pose target;
+
+        Pose update(Pose pose, boolean turnRequested, boolean settled, double elapsedSeconds) {
+            if (pose == null || !Double.isFinite(pose.x()) || !Double.isFinite(pose.y())
+                    || !Double.isFinite(pose.heading())) {
+                reset();
+                return null;
+            }
+            if (!turnRequested) {
+                target = null;
+                stationarySeconds = settled ? stationarySeconds + elapsedSeconds : 0.0;
+            } else {
+                if (target == null && settled && ready()) {
+                    target = pose;
+                }
+                // Each turn consumes readiness. A turn that began while coasting stays manual.
+                stationarySeconds = 0.0;
+            }
+            return target;
+        }
+
+        boolean ready() {
+            return stationarySeconds >= TURN_HOLD_SETTLE_SECONDS;
+        }
+
+        void reset() {
+            target = null;
+            stationarySeconds = 0.0;
+        }
     }
 }

@@ -51,7 +51,7 @@ public class RobotBase {
 
     protected boolean TELEOP_MODE = true;
     private static RobotBase INSTANCE;
-    protected IMecanumDrive mecanumDrive;
+    protected PedroPathingMecanumDrive mecanumDrive;
     protected Intake intake;
     protected Shooter shooter;
     protected FlowerCollection flowerCollection;
@@ -70,6 +70,11 @@ public class RobotBase {
         return INSTANCE;
     }
 
+    public static RobotBase createForTeleOp(HardwareMap hardwareMap, boolean requestTurnPositionHold) {
+        boolean enableTurnPositionHold = requestTurnPositionHold && robotId(hardwareMap) == RobotId.BETABOT;
+        return new RobotBase(hardwareMap, true, enableTurnPositionHold);
+    }
+
     /**
      * Discards the singleton so the next OpMode run rebuilds all hardware from a fresh
      * HardwareMap. Hardware device objects belong to the OpMode run that created them;
@@ -81,6 +86,10 @@ public class RobotBase {
     }
 
     protected RobotBase(HardwareMap hardwareMap, boolean teleop) {
+        this(hardwareMap, teleop, false);
+    }
+
+    private RobotBase(HardwareMap hardwareMap, boolean teleop, boolean enableTurnPositionHold) {
         this.TELEOP_MODE = teleop;
 
         DcMotor frontLeft = hardwareMap.get(DcMotor.class, RobotConstants.Wheel.FRONT_LEFT);
@@ -91,14 +100,15 @@ public class RobotBase {
         if (TELEOP_MODE) {
             Follower follower = org.firstinspires.ftc.teamcode.pedro.Constants.create(hardwareMap);
             this.follower = follower;
-            mecanumDrive = new PedroPathingMecanumDrive(frontLeft, frontRight, backLeft, backRight, follower);
+            mecanumDrive = new PedroPathingMecanumDrive(frontLeft, frontRight, backLeft, backRight,
+                    follower, enableTurnPositionHold);
         }
 
         intake = new Intake(hardwareMap.get(DcMotor.class, RobotConstants.Motor.INTAKE_BASE),
                 hardwareMap.get(DcMotor.class, RobotConstants.Motor.INTAKE_ASSISTANT));
 
         shooter = new Shooter(hardwareMap.get(DcMotorEx.class, RobotConstants.Motor.FLYWHEEL),
-                hardwareMap.get(Servo.class, RobotConstants.Motor.LAUNCH_SERVO));
+                hardwareMap.get(Servo.class, RobotConstants.Motor.LAUNCH_SERVO), robotId(hardwareMap));
 
         flowerCollection = new FlowerCollection(hardwareMap.get(Servo.class, RobotConstants.Motor.COLLECT_SERVO));
 
@@ -125,7 +135,7 @@ public class RobotBase {
         if (TELEOP_MODE) {
             if (limelight.isTargetingActive()) {
                 // Route the custom tracking gamepad to Pedro Pathing to safely execute rotation commands
-                mecanumDrive.run(limelight.getTrackingGamepad(), telemetry);
+                mecanumDrive.runTargeting(limelight.getTrackingGamepad(), telemetry);
                 telemetry.addData("Drive Mode", "Auto-Targeting Overrides Engaged");
             } else {
                 // Hand total standard layout stick control back to the driver normally
