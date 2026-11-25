@@ -78,8 +78,11 @@ public class Intake {
         MotorConfigurationType type = motor.getMotorType();
         boolean unspecifiedType = type.getXmlTag().equals(MotorConfigurationType.getUnspecifiedMotorType().getXmlTag());
         double ticksPerRev = unspecifiedType ? motorShaftTicksPerRev : type.getTicksPerRev();
-        if (!Double.isFinite(ticksPerSecond) || !Double.isFinite(ticksPerRev) || ticksPerRev <= 0) {
-            return command + " | Enc RPM n/a";
+        if (!Double.isFinite(ticksPerSecond)) {
+            return command + " | Enc n/a";
+        }
+        if (!Double.isFinite(ticksPerRev) || ticksPerRev <= 0) {
+            return String.format(Locale.ROOT, "%s | Enc %+.0f ticks/s", command, ticksPerSecond);
         }
         String units = unspecifiedType ? "motor RPM" : "RPM";
         return String.format(Locale.ROOT, "%s | Enc %+.0f %s", command, ticksPerSecond * 60.0 / ticksPerRev, units);
