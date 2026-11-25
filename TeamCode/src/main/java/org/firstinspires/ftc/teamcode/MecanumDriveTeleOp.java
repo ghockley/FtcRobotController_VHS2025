@@ -26,8 +26,11 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private static final boolean USE_PANELS = true;
     private static final int MECHANISM_READOUT_MS = 250;
     private static final String STICK_KEY = "Stick";
+    // Bottom row: which code is running (git commit + build time), e.g. "0f3299d built 11-25 12:55".
+    private static final String CODE_KEY = "Code";
+    private static final String CODE_ID = codeId();
     private static final Set<String> DRIVER_STATION_KEYS = Set.of(STICK_KEY, "Pedro", "Drive", "X/Y Hold", "Pose",
-            PedroPathingMecanumDrive.ANTI_SLIP_KEY,
+            PedroPathingMecanumDrive.ANTI_SLIP_KEY, CODE_KEY,
             "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
     // Everyday Driver Station keys are at most 5 characters; MONOSPACE keeps the columns aligned.
     private static final int DRIVER_STATION_KEY_WIDTH = 5;
@@ -64,6 +67,15 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     }
 
     /** Gamepad 1 RT X/Y hold while turning (BetaBot only; RobotBase checks the robot). */
+    /** Short git commit from the version name (branch_count_sha) plus the build's date and time. */
+    static String codeId() {
+        String version = BuildConfig.VERSION_NAME;
+        String commit = version.substring(version.lastIndexOf('_') + 1);
+        String time = BuildConfig.APP_BUILD_TIME; // yyyy-MM-ddTHH:mm:ss.SSS+zone
+        String built = time.length() >= 16 ? time.substring(5, 10) + " " + time.substring(11, 16) : time;
+        return commit + " built " + built;
+    }
+
     protected boolean enableTurnPositionHold() {
         return true;
     }
@@ -118,6 +130,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.addData("x", pose.x());
         telemetryMirror.addData("y", pose.y());
         telemetryMirror.addData("heading", heading);
+        telemetryMirror.addData(CODE_KEY, CODE_ID);
         telemetryMirror.update();
         super.loop();
     }
