@@ -104,7 +104,9 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
                 int worst = wheelSlip.worstWheel();
                 ((PedroPathingMecanumDrive) robotBase.getMecanumDrive()).setWheelSlip(
                         worst < 0 ? Double.NaN : wheelSlip.slip(worst),
-                        worst < 0 ? "" : BetaBotWheelSlip.wheelName(worst));
+                        worst < 0 ? Double.NaN : wheelSlip.slipSpeed(worst),
+                        worst < 0 ? "" : BetaBotWheelSlip.wheelName(worst),
+                        wheelSlip.forward(), wheelSlip.left(), wheelSlip.turn());
             }
             capture.update(gamepad1, follower, wheelSlip, telemetryMirror);
             motorPortTelemetry.addReadings(telemetryMirror);

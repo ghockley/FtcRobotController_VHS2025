@@ -38,6 +38,13 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     // Anti-slip (hold gamepad 1 B): gentler ramps, and the drive command stops pushing
     // the wheels further while any wheel slips more than this fraction.
     static final double ANTI_SLIP_LIMIT = 0.15;
+    // ...and by more than this many inches per second (percentages blow up near standstill).
+    static final double ANTI_SLIP_MIN_SLIP_SPEED = 6.0;
+    // While skidding against the motion, the braking command lets go by this much every loop.
+    static final double ANTI_SLIP_SKID_RELEASE = 0.05;
+    // Below these speeds the motion direction is unclear; the command's own direction is used.
+    static final double ANTI_SLIP_MIN_MOTION_SPEED = 3.0;     // in/s
+    static final double ANTI_SLIP_MIN_MOTION_TURN = 0.2;      // rad/s
     // While a wheel spins, the drive command eases off by this factor every loop.
     static final double ANTI_SLIP_SPIN_BACKOFF = 0.98;
     private static final int ANTI_SLIP_MIN_RAMP_UP_MS = 600;
@@ -60,7 +67,9 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private final DButton rampFaster = new DButton();
     private final DButton antiSlipButton = new DButton();
     private double worstSlip = Double.NaN;
+    private double worstSlipSpeed = Double.NaN;
     private String worstSlipWheel = "";
+    private final double[] podMotion = new double[3];
     private final ElapsedTime driveTimer = new ElapsedTime();
 
     private double driveSpeedModifier = 1.0;
@@ -151,8 +160,8 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             if (antiSlip) {
                 double[] ramped = {forwardCommand, strafeCommand, turnCommand};
                 String action = "ok";
-                if (slipping(worstSlip)) {
-                    double[] limited = applyAntiSlip(previous, ramped, worstSlip);
+                if (slipping(worstSlip, worstSlipSpeed)) {
+                    double[] limited = applyAntiSlip(previous, ramped, worstSlip, podMotion);
                     forwardCommand = limited[0];
                     strafeCommand = limited[1];
                     turnCommand = limited[2];
@@ -162,10 +171,13 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
                 }
                 // One line per loop while B is held: what the driver asked for, what the ramp gave,
                 // and what anti-slip sent, with the worst wheel's slip. Pull with the robot log.
-                RobotLog.ii("BetaBotGrip", "%s worst=%s %+.0f%% target f=%+.2f s=%+.2f t=%+.2f"
-                                + " ramped f=%+.2f s=%+.2f t=%+.2f sent f=%+.2f s=%+.2f t=%+.2f",
+                RobotLog.ii("BetaBotGrip", "%s worst=%s %+.0f%% %+.1fin/s move f=%+.1f l=%+.1f t=%+.2f"
+                                + " target f=%+.2f s=%+.2f t=%+.2f ramped f=%+.2f s=%+.2f t=%+.2f"
+                                + " sent f=%+.2f s=%+.2f t=%+.2f",
                         action, worstSlipWheel.isEmpty() ? "-" : worstSlipWheel,
                         Double.isFinite(worstSlip) ? 100 * worstSlip : 0.0,
+                        Double.isFinite(worstSlipSpeed) ? worstSlipSpeed : 0.0,
+                        podMotion[0], podMotion[1], podMotion[2],
                         forwardTarget, strafeTarget, turnTarget, ramped[0], ramped[1], ramped[2],
                         forwardCommand, strafeCommand, turnCommand);
             }
@@ -205,50 +217,79 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
 
     /**
      * Latest wheel slip from the wheel encoders vs the odometry pods, for anti-slip.
-     * slip is a fraction of ground speed: positive = wheelspin, negative = skid; NaN = unknown.
+     * slip: worst wheel's slip as a fraction of its ground speed, positive = wheelspin (wheel
+     * faster than the ground), negative = skid (wheel slower); slipSpeed: the same in in/s.
+     * forward/left/turn: robot motion measured by the pods (in/s, in/s, rad/s).
      */
-    public void setWheelSlip(double slip, String wheel) {
+    public void setWheelSlip(double slip, double slipSpeed, String wheel,
+                             double forward, double left, double turn) {
         worstSlip = slip;
+        worstSlipSpeed = slipSpeed;
         worstSlipWheel = wheel == null ? "" : wheel;
+        podMotion[0] = forward;
+        podMotion[1] = left;
+        podMotion[2] = turn;
     }
 
-    static boolean slipping(double slip) {
-        return Double.isFinite(slip) && Math.abs(slip) > ANTI_SLIP_LIMIT;
+    static boolean slipping(double slip, double slipSpeed) {
+        return Double.isFinite(slip) && Math.abs(slip) > ANTI_SLIP_LIMIT
+                && Double.isFinite(slipSpeed) && Math.abs(slipSpeed) > ANTI_SLIP_MIN_SLIP_SPEED;
     }
 
     /**
-     * Anti-slip for one loop. previous and next are {forward, strafe, turn} commands.
-     * Wheelspin: the command may not grow, and eases off a little each loop.
-     * Skid (braking too hard): the command may not shrink until the wheels grip again.
+     * Anti-slip for one loop, along the robot's real direction of motion.
+     * previous and next are {forward, strafe, turn} commands; motion is {forward in/s, left in/s,
+     * turn rad/s} from the pods. Only the part of the command along the motion is changed:
+     * - Wheelspin (slip > 0): that part may not grow, and eases off 2% per loop.
+     * - Skid (slip < 0): that part may not drop; if it already pushes against the motion
+     *   (braking or reversing), it lets go a little each loop, like ABS.
      */
-    static double[] applyAntiSlip(double[] previous, double[] next, double slip) {
+    static double[] applyAntiSlip(double[] previous, double[] next, double slip, double[] motion) {
         double[] out = next.clone();
-        if (!slipping(slip)) {
+        if (!Double.isFinite(slip) || slip == 0.0) {
             return out;
         }
-        double previousMove = Math.hypot(previous[0], previous[1]);
-        double nextMove = Math.hypot(next[0], next[1]);
-        if (slip > 0) {
-            double cap = previousMove * ANTI_SLIP_SPIN_BACKOFF;
-            if (nextMove > cap) {
-                double scale = cap / nextMove;
-                out[0] = next[0] * scale;
-                out[1] = next[1] * scale;
-            }
-            double turnCap = Math.abs(previous[2]) * ANTI_SLIP_SPIN_BACKOFF;
-            if (Math.abs(next[2]) > turnCap) {
-                out[2] = Math.copySign(turnCap, next[2]);
-            }
-        } else {
-            if (nextMove < previousMove) {
-                out[0] = previous[0];
-                out[1] = previous[1];
-            }
-            if (Math.abs(next[2]) < Math.abs(previous[2])) {
-                out[2] = previous[2];
+        // Translation: unit vector along the motion, or along the command when nearly still.
+        double ux = motion[0];
+        double uy = motion[1];
+        double length = Math.hypot(ux, uy);
+        if (length < ANTI_SLIP_MIN_MOTION_SPEED) {
+            ux = previous[0];
+            uy = previous[1];
+            length = Math.hypot(ux, uy);
+            if (length == 0.0) {
+                ux = next[0];
+                uy = next[1];
+                length = Math.hypot(ux, uy);
             }
         }
+        if (length > 0.0) {
+            ux /= length;
+            uy /= length;
+            double before = previous[0] * ux + previous[1] * uy;
+            double after = next[0] * ux + next[1] * uy;
+            double allowed = limitAlongMotion(before, after, slip);
+            out[0] = next[0] + (allowed - after) * ux;
+            out[1] = next[1] + (allowed - after) * uy;
+        }
+        // Turning: same rule along the measured turn direction.
+        double turnSign = Math.abs(motion[2]) >= ANTI_SLIP_MIN_MOTION_TURN ? Math.signum(motion[2])
+                : previous[2] != 0.0 ? Math.signum(previous[2]) : Math.signum(next[2]);
+        if (turnSign != 0.0) {
+            double allowed = limitAlongMotion(previous[2] * turnSign, next[2] * turnSign, slip);
+            out[2] = allowed * turnSign;
+        }
         return out;
+    }
+
+    /** The command's part along the motion: before = last loop, after = what the ramp wants. */
+    static double limitAlongMotion(double before, double after, double slip) {
+        if (slip > 0) {
+            double cap = before > 0 ? before * ANTI_SLIP_SPIN_BACKOFF : before;
+            return Math.min(after, cap);
+        }
+        double floor = before < 0 ? Math.min(0.0, before + ANTI_SLIP_SKID_RELEASE) : before;
+        return Math.max(after, floor);
     }
 
     private static String formatRampTime(int milliseconds) {
