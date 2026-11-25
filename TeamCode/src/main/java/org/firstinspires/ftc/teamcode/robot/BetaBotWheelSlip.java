@@ -26,9 +26,10 @@ public final class BetaBotWheelSlip {
     public static final String KEY = "Slip%";
 
     private static final String[] WHEELS = {"FL", "FR", "BL", "BR"};
-    // Where each wheel encoder is plugged in: Control Hub encoder port, or -1 if not wired.
-    // Wiring plan (Nov 25): CH0 = BL, CH1 = BR, CH3 = FR. FL has no encoder input yet.
-    private static final int[] CONTROL_HUB_ENCODER_PORT = {-1, 3, 0, 1};
+    // Where each wheel encoder is plugged in (Nov 25): FL = Expansion Hub encoder 3,
+    // FR = Control Hub encoder 3, BL = Control Hub encoder 0, BR = Control Hub encoder 1.
+    private static final boolean[] ON_CONTROL_HUB = {false, true, true, true};
+    private static final int[] ENCODER_PORT = {3, 3, 0, 1};
     private static final String[] WHEEL_MOTORS = {
             RobotConstants.Wheel.FRONT_LEFT, RobotConstants.Wheel.FRONT_RIGHT,
             RobotConstants.Wheel.BACK_LEFT, RobotConstants.Wheel.BACK_RIGHT};
@@ -48,6 +49,7 @@ public final class BetaBotWheelSlip {
 
     private final Follower follower;
     private final LynxModule controlHub;
+    private final LynxModule expansionHub;
     private final DcMotor[] motors = new DcMotor[4];
     private final double[] sumGroundTimesCounts = new double[4];
     private final double[] sumCountsSquared = new double[4];
@@ -62,12 +64,16 @@ public final class BetaBotWheelSlip {
     public BetaBotWheelSlip(HardwareMap hardwareMap, Follower follower) {
         this.follower = follower;
         LynxModule parent = null;
+        LynxModule child = null;
         for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) {
             if (hub.isParent()) {
                 parent = hub;
+            } else {
+                child = hub;
             }
         }
         controlHub = parent;
+        expansionHub = child;
         for (int i = 0; i < 4; i++) {
             motors[i] = hardwareMap.tryGet(DcMotor.class, WHEEL_MOTORS[i]);
         }
@@ -77,10 +83,11 @@ public final class BetaBotWheelSlip {
     public void update() {
         double dt = Math.max(loopTimer.seconds(), 1e-3);
         loopTimer.reset();
-        if (controlHub == null) {
+        if (controlHub == null || expansionHub == null) {
             return;
         }
-        LynxModule.BulkData encoders = controlHub.getBulkData();
+        LynxModule.BulkData controlEncoders = controlHub.getBulkData();
+        LynxModule.BulkData expansionEncoders = expansionHub.getBulkData();
 
         // Pedro reports velocity in field coordinates; turn it into robot coordinates.
         Velocity velocity = follower.velocity();
@@ -104,7 +111,8 @@ public final class BetaBotWheelSlip {
         StringBuilder log = new StringBuilder();
         for (int i = 0; i < 4; i++) {
             slipValid[i] = false;
-            int port = CONTROL_HUB_ENCODER_PORT[i];
+            int port = ENCODER_PORT[i];
+            LynxModule.BulkData encoders = ON_CONTROL_HUB[i] ? controlEncoders : expansionEncoders;
             if (port < 0 || encoders.isFake()) {
                 continue;
             }
@@ -143,7 +151,7 @@ public final class BetaBotWheelSlip {
                 row.append(' ');
             }
             row.append(WHEELS[i]);
-            if (CONTROL_HUB_ENCODER_PORT[i] < 0) {
+            if (ENCODER_PORT[i] < 0) {
                 row.append("   -");
             } else if (samples[i] < LEARN_MIN_SAMPLES) {
                 row.append(" cal");

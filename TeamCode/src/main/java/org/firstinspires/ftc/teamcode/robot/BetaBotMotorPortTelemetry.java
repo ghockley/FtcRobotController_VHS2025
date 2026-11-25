@@ -33,7 +33,7 @@ public final class BetaBotMotorPortTelemetry {
     // Encoder cables moved Nov 25: CH0 reads the BL wheel, CH1 the BR wheel, CH3 the FR wheel.
     // Motor power is unchanged: CH0 still drives the intake and CH1 the two assist motors.
     private static final String[] CONTROL_HUB_NAMES = {"int|BLe", "ast|BRe", "flywheel", "FR enc"};
-    private static final String[] EXPANSION_HUB_NAMES = {"FL", "FR", "BL", "BR"};
+    private static final String[] EXPANSION_HUB_NAMES = {"FL", "FR", "BL", "BR|FLe"};
     private static final String[] CONTROL_HUB_MOTORS = {
             RobotConstants.Motor.INTAKE_BASE, RobotConstants.Motor.INTAKE_ASSISTANT, RobotConstants.Motor.FLYWHEEL, null};
     private static final String[] EXPANSION_HUB_MOTORS = {
