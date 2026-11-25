@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.teamcode.utils.DButton;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
@@ -147,14 +148,26 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             turnCommand += turnDelta * stickRampFraction(turnCommand, 0.0, turnDelta, 0.0,
                     elapsedSeconds, rampUpMs, rampDownMs);
             turnCommand = Range.clip(turnCommand, -turnLimit, turnLimit);
-            if (antiSlip && slipping(worstSlip)) {
-                double[] limited = applyAntiSlip(previous,
-                        new double[]{forwardCommand, strafeCommand, turnCommand}, worstSlip);
-                forwardCommand = limited[0];
-                strafeCommand = limited[1];
-                turnCommand = limited[2];
-                antiSlipStatus = String.format(Locale.ROOT, "%s %s%+.0f%%",
-                        worstSlip > 0 ? "ease" : "skid", worstSlipWheel, 100 * worstSlip);
+            if (antiSlip) {
+                double[] ramped = {forwardCommand, strafeCommand, turnCommand};
+                String action = "ok";
+                if (slipping(worstSlip)) {
+                    double[] limited = applyAntiSlip(previous, ramped, worstSlip);
+                    forwardCommand = limited[0];
+                    strafeCommand = limited[1];
+                    turnCommand = limited[2];
+                    action = worstSlip > 0 ? "ease" : "skid";
+                    antiSlipStatus = String.format(Locale.ROOT, "%s %s%+.0f%%",
+                            action, worstSlipWheel, 100 * worstSlip);
+                }
+                // One line per loop while B is held: what the driver asked for, what the ramp gave,
+                // and what anti-slip sent, with the worst wheel's slip. Pull with the robot log.
+                RobotLog.ii("BetaBotGrip", "%s worst=%s %+.0f%% target f=%+.2f s=%+.2f t=%+.2f"
+                                + " ramped f=%+.2f s=%+.2f t=%+.2f sent f=%+.2f s=%+.2f t=%+.2f",
+                        action, worstSlipWheel.isEmpty() ? "-" : worstSlipWheel,
+                        Double.isFinite(worstSlip) ? 100 * worstSlip : 0.0,
+                        forwardTarget, strafeTarget, turnTarget, ramped[0], ramped[1], ramped[2],
+                        forwardCommand, strafeCommand, turnCommand);
             }
             driveWithTurnHold(turnHoldArmed, turnRequested, elapsedSeconds, telemetryMirror);
         }
