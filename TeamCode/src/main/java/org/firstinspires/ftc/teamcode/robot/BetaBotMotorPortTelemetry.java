@@ -30,7 +30,9 @@ public final class BetaBotMotorPortTelemetry {
     // Columns: command, amps, encoder speed, short name. Names go last so numbers stay aligned.
     // CH1 powers two intake motors. The third intake motor encoder is wired to CH encoder 3.
     // EH0-2 encoders are the odometry pods (left, right, strafe), shown in counts/s.
-    private static final String[] CONTROL_HUB_NAMES = {"intake", "assist2", "flywheel", "intake3"};
+    // Encoder cables moved Nov 25: CH0 reads the BL wheel, CH1 the BR wheel, CH3 the FR wheel.
+    // Motor power is unchanged: CH0 still drives the intake and CH1 the two assist motors.
+    private static final String[] CONTROL_HUB_NAMES = {"int|BLe", "ast|BRe", "flywheel", "FR enc"};
     private static final String[] EXPANSION_HUB_NAMES = {"FL", "FR", "BL", "BR"};
     private static final String[] CONTROL_HUB_MOTORS = {
             RobotConstants.Motor.INTAKE_BASE, RobotConstants.Motor.INTAKE_ASSISTANT, RobotConstants.Motor.FLYWHEEL, null};
@@ -128,11 +130,11 @@ public final class BetaBotMotorPortTelemetry {
         }
         String encoder;
         if (encoderSnapshot.isFake()) {
-            encoder = "   n/a    ";
+            encoder = "   n/a   ";
         } else if (podEncoder[nextPort]) {
-            encoder = String.format(Locale.ROOT, "%+6d c/s", encoderSnapshot.getMotorVelocity(port));
+            encoder = String.format(Locale.ROOT, "%+6dc/s", encoderSnapshot.getMotorVelocity(port));
         } else {
-            encoder = String.format(Locale.ROOT, "%+6.0f rpm", motorRpm(encoderSnapshot.getMotorVelocity(port)));
+            encoder = String.format(Locale.ROOT, "%+6.0frpm", motorRpm(encoderSnapshot.getMotorVelocity(port)));
         }
         readings[nextPort] = readCurrent(hub, port) + " " + encoder;
         nextPort = (nextPort + 1) % keys.length;
@@ -143,12 +145,12 @@ public final class BetaBotMotorPortTelemetry {
                 LynxGetADCCommand.Channel.motorCurrent(port), LynxGetADCCommand.Mode.ENGINEERING);
         try {
             int milliamps = command.sendReceive().getValue();
-            return String.format(Locale.ROOT, "%5.2fA", milliamps / 1000.0);
+            return String.format(Locale.ROOT, "%4.2fA", milliamps / 1000.0);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return "  n/aA";
+            return " n/aA";
         } catch (LynxNackException e) {
-            return "  n/aA";
+            return " n/aA";
         }
     }
 }

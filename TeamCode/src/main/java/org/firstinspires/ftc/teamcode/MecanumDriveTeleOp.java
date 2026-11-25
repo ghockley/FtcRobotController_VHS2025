@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 import org.firstinspires.ftc.teamcode.robot.BetaBotMotorPortTelemetry;
+import org.firstinspires.ftc.teamcode.robot.BetaBotWheelSlip;
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
@@ -31,6 +32,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private RobotBase robotBase;
     private boolean showMechanismStatus;
     private BetaBotMotorPortTelemetry motorPortTelemetry;
+    private BetaBotWheelSlip wheelSlip;
     private final ElapsedTime mechanismReadoutTimer = new ElapsedTime();
     private boolean mechanismsSampled;
 
@@ -49,6 +51,9 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             motorPortTelemetry = new BetaBotMotorPortTelemetry(hardwareMap);
         }
         follower = robotBase.getFollower();
+        if (showMechanismStatus) {
+            wheelSlip = new BetaBotWheelSlip(hardwareMap, follower);
+        }
         follower.setPose(new Poses(Poses.Alliance.BLUE).get(Poses.NamedPose.LOWER_WALL_START));
         super.init();
     }
@@ -65,6 +70,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             keys.remove("Intake running");
             keys.remove("Flywheel");
             keys.addAll(motorPortTelemetry.driverStationKeys());
+            keys.add(BetaBotWheelSlip.KEY);
             motorPortTelemetry.reset();
         }
         telemetryMirror.setDriverStationKeys(keys);
@@ -85,6 +91,8 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         robotBase.run(gamepad1, gamepad2, telemetryMirror);
         if (showMechanismStatus) {
             addMechanismStatus();
+            wheelSlip.update();
+            wheelSlip.addRow(telemetryMirror);
             motorPortTelemetry.addReadings(telemetryMirror);
         }
         Pose pose = follower.pose();
@@ -101,9 +109,8 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private void addMechanismStatus() {
         if (!mechanismsSampled || mechanismReadoutTimer.milliseconds() >= MECHANISM_READOUT_MS) {
             // The readouts also write the BetaBotMechanisms log lines while a mechanism is commanded.
+            // Intake encoder ports now carry wheel encoders, so only the flywheel readout is logged.
             robotBase.getShooter().flywheelReadout();
-            robotBase.getIntake().intakeReadout();
-            robotBase.getIntake().assistReadout();
             // The flywheel runs on a velocity target, so show on/off instead of its power reading.
             boolean flywheelOn = !robotBase.getShooter().flywheelCommandText().equals("off");
             motorPortTelemetry.setCommandText(BetaBotMotorPortTelemetry.FLYWHEEL_KEY, flywheelOn ? "   on" : "  off");
