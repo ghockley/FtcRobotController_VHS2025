@@ -9,6 +9,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.robot.BetaBotMotorPortTelemetry;
 import org.firstinspires.ftc.teamcode.robot.BetaBotCapture;
 import org.firstinspires.ftc.teamcode.robot.BetaBotWheelSlip;
+import org.firstinspires.ftc.teamcode.robot.PedroPathingMecanumDrive;
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
@@ -26,6 +27,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private static final int MECHANISM_READOUT_MS = 250;
     private static final String STICK_KEY = "Stick";
     private static final Set<String> DRIVER_STATION_KEYS = Set.of(STICK_KEY, "Pedro", "Drive", "X/Y Hold", "Pose",
+            PedroPathingMecanumDrive.ANTI_SLIP_KEY,
             "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
     // Everyday Driver Station keys are at most 5 characters; MONOSPACE keeps the columns aligned.
     private static final int DRIVER_STATION_KEY_WIDTH = 5;
@@ -61,8 +63,9 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         super.init();
     }
 
+    /** Gamepad 1 RT X/Y hold while turning (BetaBot only; RobotBase checks the robot). */
     protected boolean enableTurnPositionHold() {
-        return false;
+        return true;
     }
 
     @Override
@@ -97,6 +100,12 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             addMechanismStatus();
             wheelSlip.update();
             wheelSlip.addRow(telemetryMirror);
+            if (robotBase.getMecanumDrive() instanceof PedroPathingMecanumDrive) {
+                int worst = wheelSlip.worstWheel();
+                ((PedroPathingMecanumDrive) robotBase.getMecanumDrive()).setWheelSlip(
+                        worst < 0 ? Double.NaN : wheelSlip.slip(worst),
+                        worst < 0 ? "" : BetaBotWheelSlip.wheelName(worst));
+            }
             capture.update(gamepad1, follower, wheelSlip, telemetryMirror);
             motorPortTelemetry.addReadings(telemetryMirror);
         }

@@ -34,6 +34,14 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private static final double TURN_HOLD_TOLERANCE_INCHES = 0.25;
     private static final double TURN_HOLD_GAIN = 0.04;
     private static final double TURN_HOLD_MAX_CORRECTION = 0.12;
+    // Anti-slip (hold gamepad 1 B): gentler ramps, and the drive command stops pushing
+    // the wheels further while any wheel slips more than this fraction.
+    static final double ANTI_SLIP_LIMIT = 0.15;
+    // While a wheel spins, the drive command eases off by this factor every loop.
+    static final double ANTI_SLIP_SPIN_BACKOFF = 0.98;
+    private static final int ANTI_SLIP_MIN_RAMP_UP_MS = 600;
+    private static final int ANTI_SLIP_MIN_RAMP_DOWN_MS = 400;
+    public static final String ANTI_SLIP_KEY = "Grip";
     private final Follower follower;
     private final boolean turnPositionHoldAvailable;
     private final TurnPositionHold turnPositionHold = new TurnPositionHold();
@@ -49,6 +57,9 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private final DButton dpadLeft = new DButton();
     private final DButton rampSlower = new DButton();
     private final DButton rampFaster = new DButton();
+    private final DButton antiSlipButton = new DButton();
+    private double worstSlip = Double.NaN;
+    private String worstSlipWheel = "";
     private final ElapsedTime driveTimer = new ElapsedTime();
 
     private double driveSpeedModifier = 1.0;
@@ -106,6 +117,11 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         driveTimer.reset();
 
         holdButton.update(driveGamepad.left_trigger != 0);
+        antiSlipButton.update(driveGamepad.b);
+        boolean antiSlip = antiSlipButton.isHeld();
+        int rampUpMs = antiSlip ? Math.max(rampUpTimeMs, ANTI_SLIP_MIN_RAMP_UP_MS) : rampUpTimeMs;
+        int rampDownMs = antiSlip ? Math.max(rampDownTimeMs, ANTI_SLIP_MIN_RAMP_DOWN_MS) : rampDownTimeMs;
+        String antiSlipStatus = antiSlip ? "on" : "off (hold B)";
 
         if (holdButton.isHeld()) {
             rampIntoManualHold(loopSeconds, telemetryMirror);
@@ -117,10 +133,11 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             boolean turnRequested = Math.abs(driveGamepad.right_stick_x) > TURN_HOLD_STICK_THRESHOLD;
             double forwardTarget = turnHoldArmed ? 0.0 : -driveGamepad.left_stick_y * driveSpeed;
             double strafeTarget = turnHoldArmed ? 0.0 : -driveGamepad.left_stick_x * driveSpeed;
+            double[] previous = {forwardCommand, strafeCommand, turnCommand};
             double forwardDelta = forwardTarget - forwardCommand;
             double strafeDelta = strafeTarget - strafeCommand;
             double fraction = stickRampFraction(forwardCommand, strafeCommand, forwardDelta,
-                    strafeDelta, elapsedSeconds, rampUpTimeMs, rampDownTimeMs);
+                    strafeDelta, elapsedSeconds, rampUpMs, rampDownMs);
             forwardCommand += forwardDelta * fraction;
             strafeCommand += strafeDelta * fraction;
             // Ramp in units of full turn authority. The preset and turn ceiling are separate limits.
@@ -128,11 +145,21 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             double turnTarget = turnHoldArmed && !turnRequested ? 0.0 : -driveGamepad.right_stick_x * turnLimit;
             double turnDelta = turnTarget - turnCommand;
             turnCommand += turnDelta * stickRampFraction(turnCommand, 0.0, turnDelta, 0.0,
-                    elapsedSeconds, rampUpTimeMs, rampDownTimeMs);
+                    elapsedSeconds, rampUpMs, rampDownMs);
             turnCommand = Range.clip(turnCommand, -turnLimit, turnLimit);
+            if (antiSlip && slipping(worstSlip)) {
+                double[] limited = applyAntiSlip(previous,
+                        new double[]{forwardCommand, strafeCommand, turnCommand}, worstSlip);
+                forwardCommand = limited[0];
+                strafeCommand = limited[1];
+                turnCommand = limited[2];
+                antiSlipStatus = String.format(Locale.ROOT, "%s %s%+.0f%%",
+                        worstSlip > 0 ? "ease" : "skid", worstSlipWheel, 100 * worstSlip);
+            }
             driveWithTurnHold(turnHoldArmed, turnRequested, elapsedSeconds, telemetryMirror);
         }
 
+        telemetryMirror.addData(ANTI_SLIP_KEY, antiSlipStatus);
         telemetryMirror.addData("Drive command limit", Math.round(driveSpeed * 100) + "%");
         String rampUp = formatRampTime(rampUpTimeMs);
         String rampDown = formatRampTime(rampDownTimeMs);
@@ -163,6 +190,54 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         return Math.min(1.0, (slowingDistance + speedingDistance) / distance);
     }
 
+    /**
+     * Latest wheel slip from the wheel encoders vs the odometry pods, for anti-slip.
+     * slip is a fraction of ground speed: positive = wheelspin, negative = skid; NaN = unknown.
+     */
+    public void setWheelSlip(double slip, String wheel) {
+        worstSlip = slip;
+        worstSlipWheel = wheel == null ? "" : wheel;
+    }
+
+    static boolean slipping(double slip) {
+        return Double.isFinite(slip) && Math.abs(slip) > ANTI_SLIP_LIMIT;
+    }
+
+    /**
+     * Anti-slip for one loop. previous and next are {forward, strafe, turn} commands.
+     * Wheelspin: the command may not grow, and eases off a little each loop.
+     * Skid (braking too hard): the command may not shrink until the wheels grip again.
+     */
+    static double[] applyAntiSlip(double[] previous, double[] next, double slip) {
+        double[] out = next.clone();
+        if (!slipping(slip)) {
+            return out;
+        }
+        double previousMove = Math.hypot(previous[0], previous[1]);
+        double nextMove = Math.hypot(next[0], next[1]);
+        if (slip > 0) {
+            double cap = previousMove * ANTI_SLIP_SPIN_BACKOFF;
+            if (nextMove > cap) {
+                double scale = cap / nextMove;
+                out[0] = next[0] * scale;
+                out[1] = next[1] * scale;
+            }
+            double turnCap = Math.abs(previous[2]) * ANTI_SLIP_SPIN_BACKOFF;
+            if (Math.abs(next[2]) > turnCap) {
+                out[2] = Math.copySign(turnCap, next[2]);
+            }
+        } else {
+            if (nextMove < previousMove) {
+                out[0] = previous[0];
+                out[1] = previous[1];
+            }
+            if (Math.abs(next[2]) < Math.abs(previous[2])) {
+                out[2] = previous[2];
+            }
+        }
+        return out;
+    }
+
     private static String formatRampTime(int milliseconds) {
         return milliseconds == 0 ? "Off" : milliseconds + " ms";
     }
@@ -188,9 +263,11 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             turnCommand = turn / TURN_MAX_SPEED;
             driveManually(forwardCommand, strafeCommand, turn, telemetryMirror);
             telemetryMirror.addData("Manual hold", "Ramping down");
+            telemetryMirror.addData("X/Y Hold", "LT freeze: stopping");
         } else {
             hold();
             telemetryMirror.addData("Pedro", "HOLD (left trigger)");
+            telemetryMirror.addData("X/Y Hold", "LT freeze: holding");
         }
     }
 

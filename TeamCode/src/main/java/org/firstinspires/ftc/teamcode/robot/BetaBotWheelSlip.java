@@ -16,7 +16,8 @@ import java.util.Locale;
  * BetaBot wheel slip: compares each drive wheel's own encoder with how fast that wheel's
  * contact point is really moving, as measured by the unpowered odometry pods.
  *
- * Slip % = (wheel speed - ground speed) / ground speed. Positive = wheelspin, negative = skid.
+ * Slip % = (wheel speed - ground speed) / ground speed. Positive = wheelspin, negative = skid,
+ * driving forward or backward (dividing by the signed ground speed keeps that true in reverse).
  *
  * No gear ratio or wheel size is needed: each wheel learns its own inches-per-count (with sign)
  * while the robot drives gently and steadily, where wheels do not slip. Until a wheel has learned,
@@ -139,7 +140,7 @@ public final class BetaBotWheelSlip {
                 wheelSpeed[i] = inchesPerCount * counts;
                 // A percentage only means something while the robot is really moving.
                 if (Math.abs(ground[i]) >= MIN_SPEED_FOR_PERCENT) {
-                    slipPercent[i] = 100.0 * (wheelSpeed[i] - ground[i]) / Math.abs(ground[i]);
+                    slipPercent[i] = 100.0 * (wheelSpeed[i] - ground[i]) / ground[i];
                     slipValid[i] = true;
                 }
                 log.append(String.format(Locale.ROOT, " %s ground=%+.1f wheel=%+.1f", WHEELS[i], ground[i], wheelSpeed[i]));
@@ -151,6 +152,34 @@ public final class BetaBotWheelSlip {
             RobotLog.ii("BetaBotSlip", "fwd=%+.1f left=%+.1f turn=%+.2f in/s,rad/s%s", forward, left, turn, log);
             logTimer.reset();
         }
+    }
+
+    /**
+     * Index of the wheel slipping most right now (wheelspin or skid), or -1 if no wheel has a
+     * reading. A wheel turning while the robot is nearly still counts as 100% wheelspin.
+     */
+    public int worstWheel() {
+        int worst = -1;
+        double worstSize = -1;
+        for (int i = 0; i < 4; i++) {
+            double slip = slip(i);
+            if (Double.isFinite(slip) && Math.abs(slip) > worstSize) {
+                worst = i;
+                worstSize = Math.abs(slip);
+            }
+        }
+        return worst;
+    }
+
+    /** Slip of wheel i as a fraction (0.25 = 25% wheelspin, -0.25 = 25% skid); NaN if unknown. */
+    public double slip(int i) {
+        if (samples[i] < LEARN_MIN_SAMPLES || !Double.isFinite(wheelSpeed[i])) {
+            return Double.NaN;
+        }
+        if (slipValid[i]) {
+            return slipPercent[i] / 100.0;
+        }
+        return Math.abs(wheelSpeed[i]) >= MIN_SPEED_FOR_PERCENT ? 1.0 : 0.0;
     }
 
     public static String wheelName(int i) {
