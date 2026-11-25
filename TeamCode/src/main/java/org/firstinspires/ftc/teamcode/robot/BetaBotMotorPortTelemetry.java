@@ -15,14 +15,26 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Passive measurements for every motor and encoder port, including unnamed ports. */
+/**
+ * Current and encoder speed for every motor port on both BetaBot hubs, always on screen.
+ * Every BetaBot motor is the same goBILDA 5203, so every motor encoder uses the same
+ * 28 counts per motor-shaft revolution. Expansion Hub encoder ports 0-2 carry the
+ * odometry pods, not motor encoders, so those show pod counts per second instead of RPM.
+ */
 public final class BetaBotMotorPortTelemetry {
-    public static final String SCREEN_HINT = "Motor ports";
+    public static final double MOTOR_COUNTS_PER_REV = 28.0;
     private static final int PORTS_PER_HUB = 4;
     private static final int PORT_SAMPLE_INTERVAL_MS = 35;
 
+    private static final String[] CONTROL_HUB_LABELS = {
+            "CH0 intake", "CH1 assist (2 motors)", "CH2 flywheel", "CH3 (empty)"};
+    private static final String[] EXPANSION_HUB_LABELS = {
+            "EH0 frontLeft / left pod", "EH1 frontRight / right pod",
+            "EH2 backLeft / strafe pod", "EH3 backRight"};
+
     private final List<LynxModule> hubs;
     private final String[] keys;
+    private final boolean[] podEncoder;
     private final String[] readings;
     private final ElapsedTime sampleTimer = new ElapsedTime();
     private LynxModule.BulkData encoderSnapshot;
@@ -33,23 +45,23 @@ public final class BetaBotMotorPortTelemetry {
         hubs.sort(Comparator.comparing(LynxModule::isParent).reversed()
                 .thenComparingInt(LynxModule::getModuleAddress));
         keys = new String[hubs.size() * PORTS_PER_HUB];
+        podEncoder = new boolean[keys.length];
         readings = new String[keys.length];
         for (int i = 0; i < keys.length; i++) {
             LynxModule hub = hubs.get(i / PORTS_PER_HUB);
             int port = i % PORTS_PER_HUB;
-            String hubLabel = hub.isParent() ? "CH" : "EH" + hub.getModuleAddress();
-            keys[i] = hubLabel + " M/E" + port;
+            keys[i] = hub.isParent() ? CONTROL_HUB_LABELS[port] : EXPANSION_HUB_LABELS[port];
+            podEncoder[i] = !hub.isParent() && port <= 2;
         }
+        reset();
     }
 
     public Set<String> driverStationKeys() {
-        Set<String> visible = new HashSet<>(Arrays.asList(keys));
-        visible.add(SCREEN_HINT);
-        return visible;
+        return new HashSet<>(Arrays.asList(keys));
     }
 
     public void reset() {
-        Arrays.fill(readings, "Waiting for sample");
+        Arrays.fill(readings, "waiting");
         nextPort = 0;
         sampleTimer.reset();
     }
@@ -62,7 +74,11 @@ public final class BetaBotMotorPortTelemetry {
         for (int i = 0; i < keys.length; i++) {
             telemetry.addData(keys[i], readings[i]);
         }
-        telemetry.addData(SCREEN_HINT, hubs.isEmpty() ? "No REV hubs found" : "G2 Back to return");
+    }
+
+    /** Signed motor-shaft RPM from encoder counts per second, same for every BetaBot motor. */
+    public static double motorRpm(double countsPerSecond) {
+        return countsPerSecond * 60.0 / MOTOR_COUNTS_PER_REV;
     }
 
     private void sampleNextPort() {
@@ -72,8 +88,14 @@ public final class BetaBotMotorPortTelemetry {
         if (port == 0) {
             encoderSnapshot = hub.getBulkData();
         }
-        String encoder = encoderSnapshot.isFake() ? "Enc n/a" : String.format(Locale.ROOT,
-                "%+d t/s", encoderSnapshot.getMotorVelocity(port));
+        String encoder;
+        if (encoderSnapshot.isFake()) {
+            encoder = "enc n/a";
+        } else if (podEncoder[nextPort]) {
+            encoder = String.format(Locale.ROOT, "pod %+d counts/s", encoderSnapshot.getMotorVelocity(port));
+        } else {
+            encoder = String.format(Locale.ROOT, "%+.0f RPM", motorRpm(encoderSnapshot.getMotorVelocity(port)));
+        }
         readings[nextPort] = readCurrent(hub, port) + " | " + encoder;
         nextPort = (nextPort + 1) % keys.length;
     }

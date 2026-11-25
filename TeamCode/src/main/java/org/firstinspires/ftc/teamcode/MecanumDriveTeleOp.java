@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.robot.BetaBotMotorPortTelemetry;
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
-import org.firstinspires.ftc.teamcode.utils.DButton;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
 
 import java.util.HashSet;
@@ -29,10 +28,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
 
     private RobotBase robotBase;
     private boolean showMechanismStatus;
-    private final DButton motorPortsButton = new DButton();
     private BetaBotMotorPortTelemetry motorPortTelemetry;
-    private Set<String> normalDriverStationKeys;
-    private boolean showMotorPorts;
     private final ElapsedTime mechanismReadoutTimer = new ElapsedTime();
     private String flywheelReadout;
     private String intakeReadout;
@@ -69,25 +65,14 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             keys.remove("Intake running");
             keys.remove("Flywheel");
             keys.addAll(Set.of(FLYWHEEL_STATUS, INTAKE_STATUS, INTAKE_ASSIST_STATUS));
-            keys.add(BetaBotMotorPortTelemetry.SCREEN_HINT);
+            keys.addAll(motorPortTelemetry.driverStationKeys());
+            motorPortTelemetry.reset();
         }
-        normalDriverStationKeys = keys;
-        telemetryMirror.setDriverStationKeys(normalDriverStationKeys);
+        telemetryMirror.setDriverStationKeys(keys);
     }
 
     @Override
     public void loop() {
-        if (showMechanismStatus) {
-            motorPortsButton.update(gamepad2.back);
-            if (motorPortsButton.pressed()) {
-                showMotorPorts = !showMotorPorts;
-                if (showMotorPorts) {
-                    motorPortTelemetry.reset();
-                }
-                telemetryMirror.setDriverStationKeys(showMotorPorts
-                        ? motorPortTelemetry.driverStationKeys() : normalDriverStationKeys);
-            }
-        }
         telemetryMirror.addData("COMMAND", String.format(Locale.ROOT,
                 "X %+.2f Y %+.2f L/R %+.2f LT %.2f RT %.2f",
                 gamepad1.left_stick_x, 0.0 - gamepad1.left_stick_y,
@@ -97,11 +82,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         robotBase.run(gamepad1, gamepad2, telemetryMirror);
         if (showMechanismStatus) {
             addMechanismStatus();
-            if (showMotorPorts) {
-                motorPortTelemetry.addReadings(telemetryMirror);
-            } else {
-                telemetryMirror.addData(BetaBotMotorPortTelemetry.SCREEN_HINT, "G2 Back");
-            }
+            motorPortTelemetry.addReadings(telemetryMirror);
         }
         Pose pose = follower.pose();
         double heading = Math.toDegrees(pose.heading());
