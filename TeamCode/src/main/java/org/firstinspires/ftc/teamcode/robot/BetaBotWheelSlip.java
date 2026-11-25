@@ -169,16 +169,27 @@ public final class BetaBotWheelSlip {
      * reading. A wheel turning while the robot is nearly still counts as 100% wheelspin.
      */
     public int worstWheel() {
+        // Ranked by inches per second, not %, because percentages blow up near standstill.
         int worst = -1;
         double worstSize = -1;
         for (int i = 0; i < 4; i++) {
-            double slip = slip(i);
-            if (Double.isFinite(slip) && Math.abs(slip) > worstSize) {
+            double slipSpeed = slipSpeed(i);
+            if (Double.isFinite(slip(i)) && Double.isFinite(slipSpeed) && Math.abs(slipSpeed) > worstSize) {
                 worst = i;
-                worstSize = Math.abs(slip);
+                worstSize = Math.abs(slipSpeed);
             }
         }
         return worst;
+    }
+
+    /** Wheel i speed minus its ground speed, in/s, signed like slip(): + wheelspin, - skid; NaN if unknown. */
+    public double slipSpeed(int i) {
+        if (!Double.isFinite(wheelSpeed[i])) {
+            return Double.NaN;
+        }
+        double difference = wheelSpeed[i] - groundSpeed[i];
+        double direction = Math.abs(groundSpeed[i]) >= MIN_SPEED_FOR_PERCENT ? groundSpeed[i] : wheelSpeed[i];
+        return direction < 0 ? -difference : difference;
     }
 
     /** Slip of wheel i as a fraction (0.25 = 25% wheelspin, -0.25 = 25% skid); NaN if unknown. */
