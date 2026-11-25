@@ -21,6 +21,8 @@ import java.util.Locale;
  * No gear ratio or wheel size is needed: each wheel learns its own inches-per-count (with sign)
  * while the robot drives gently and steadily, where wheels do not slip. Until a wheel has learned,
  * it shows "cal". Drive slowly forward and back for a few seconds after START to calibrate.
+ * While the robot is nearly still (under 5 in/s), the row shows "." or, if the wheel turns
+ * anyway, "spin", because a percentage of almost-zero ground speed means nothing.
  */
 public final class BetaBotWheelSlip {
     public static final String KEY = "Slip%";
@@ -56,6 +58,10 @@ public final class BetaBotWheelSlip {
     private final int[] samples = new int[4];
     private final double[] slipPercent = new double[4];
     private final boolean[] slipValid = new boolean[4];
+    // Latest values, for the screen and the capture log. Wheel speed is NaN until calibrated.
+    private final double[] groundSpeed = new double[4];
+    private final double[] wheelSpeed = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    private double lastTurn;
     private final ElapsedTime loopTimer = new ElapsedTime();
     private final ElapsedTime logTimer = new ElapsedTime();
     private double lastForward;
@@ -100,6 +106,7 @@ public final class BetaBotWheelSlip {
         double accel = Math.hypot(forward - lastForward, left - lastLeft) / dt;
         lastForward = forward;
         lastLeft = left;
+        lastTurn = turn;
 
         // Ground speed of each wheel along its rolling direction (standard mecanum layout).
         double[] ground = {
@@ -111,6 +118,8 @@ public final class BetaBotWheelSlip {
         StringBuilder log = new StringBuilder();
         for (int i = 0; i < 4; i++) {
             slipValid[i] = false;
+            groundSpeed[i] = ground[i];
+            wheelSpeed[i] = Double.NaN;
             int port = ENCODER_PORT[i];
             LynxModule.BulkData encoders = ON_CONTROL_HUB[i] ? controlEncoders : expansionEncoders;
             if (port < 0 || encoders.isFake()) {
@@ -127,13 +136,13 @@ public final class BetaBotWheelSlip {
             }
             if (samples[i] >= LEARN_MIN_SAMPLES && sumCountsSquared[i] > 0) {
                 double inchesPerCount = sumGroundTimesCounts[i] / sumCountsSquared[i];
-                double wheelSpeed = inchesPerCount * counts;
-                if (Math.abs(ground[i]) >= MIN_SPEED_FOR_PERCENT || Math.abs(wheelSpeed) >= MIN_SPEED_FOR_PERCENT) {
-                    slipPercent[i] = 100.0 * (wheelSpeed - ground[i])
-                            / Math.max(Math.abs(ground[i]), MIN_SPEED_FOR_PERCENT);
+                wheelSpeed[i] = inchesPerCount * counts;
+                // A percentage only means something while the robot is really moving.
+                if (Math.abs(ground[i]) >= MIN_SPEED_FOR_PERCENT) {
+                    slipPercent[i] = 100.0 * (wheelSpeed[i] - ground[i]) / Math.abs(ground[i]);
                     slipValid[i] = true;
                 }
-                log.append(String.format(Locale.ROOT, " %s ground=%+.1f wheel=%+.1f", WHEELS[i], ground[i], wheelSpeed));
+                log.append(String.format(Locale.ROOT, " %s ground=%+.1f wheel=%+.1f", WHEELS[i], ground[i], wheelSpeed[i]));
             } else {
                 log.append(String.format(Locale.ROOT, " %s ground=%+.1f counts=%+.0f cal=%d", WHEELS[i], ground[i], counts, samples[i]));
             }
@@ -142,6 +151,33 @@ public final class BetaBotWheelSlip {
             RobotLog.ii("BetaBotSlip", "fwd=%+.1f left=%+.1f turn=%+.2f in/s,rad/s%s", forward, left, turn, log);
             logTimer.reset();
         }
+    }
+
+    public static String wheelName(int i) {
+        return WHEELS[i];
+    }
+
+    /** Ground speed of wheel i along its rolling direction, in/s, from the pods. */
+    public double groundSpeed(int i) {
+        return groundSpeed[i];
+    }
+
+    /** Wheel i speed from its own encoder, in/s; NaN until calibrated or not wired. */
+    public double wheelSpeed(int i) {
+        return wheelSpeed[i];
+    }
+
+    /** Robot-frame motion from the pods: forward in/s, left in/s, turn rad/s. */
+    public double forward() {
+        return lastForward;
+    }
+
+    public double left() {
+        return lastLeft;
+    }
+
+    public double turn() {
+        return lastTurn;
     }
 
     public void addRow(TelemetryMirror telemetry) {
@@ -156,7 +192,9 @@ public final class BetaBotWheelSlip {
             } else if (samples[i] < LEARN_MIN_SAMPLES) {
                 row.append(" cal");
             } else if (!slipValid[i]) {
-                row.append("   0");
+                // Robot nearly still: "spin" if the wheel is turning anyway, "." if both are still.
+                boolean wheelTurning = Math.abs(wheelSpeed[i]) >= MIN_SPEED_FOR_PERCENT;
+                row.append(wheelTurning ? "spin" : "   .");
             } else {
                 row.append(String.format(Locale.ROOT, "%+4.0f", Math.max(-999, Math.min(999, slipPercent[i]))));
             }

@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 
 import org.firstinspires.ftc.teamcode.robot.BetaBotMotorPortTelemetry;
+import org.firstinspires.ftc.teamcode.robot.BetaBotCapture;
 import org.firstinspires.ftc.teamcode.robot.BetaBotWheelSlip;
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
@@ -33,6 +34,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private boolean showMechanismStatus;
     private BetaBotMotorPortTelemetry motorPortTelemetry;
     private BetaBotWheelSlip wheelSlip;
+    private BetaBotCapture capture;
     private final ElapsedTime mechanismReadoutTimer = new ElapsedTime();
     private boolean mechanismsSampled;
 
@@ -53,6 +55,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         follower = robotBase.getFollower();
         if (showMechanismStatus) {
             wheelSlip = new BetaBotWheelSlip(hardwareMap, follower);
+            capture = new BetaBotCapture(hardwareMap);
         }
         follower.setPose(new Poses(Poses.Alliance.BLUE).get(Poses.NamedPose.LOWER_WALL_START));
         super.init();
@@ -71,6 +74,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             keys.remove("Flywheel");
             keys.addAll(motorPortTelemetry.driverStationKeys());
             keys.add(BetaBotWheelSlip.KEY);
+            keys.add(BetaBotCapture.KEY);
             motorPortTelemetry.reset();
         }
         telemetryMirror.setDriverStationKeys(keys);
@@ -93,6 +97,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             addMechanismStatus();
             wheelSlip.update();
             wheelSlip.addRow(telemetryMirror);
+            capture.update(gamepad1, follower, wheelSlip, telemetryMirror);
             motorPortTelemetry.addReadings(telemetryMirror);
         }
         Pose pose = follower.pose();
