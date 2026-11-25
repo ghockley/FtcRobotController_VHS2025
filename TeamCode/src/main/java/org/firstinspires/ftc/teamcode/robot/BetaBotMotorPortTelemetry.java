@@ -26,15 +26,15 @@ public final class BetaBotMotorPortTelemetry {
     private static final int PORTS_PER_HUB = 4;
     private static final int PORT_SAMPLE_INTERVAL_MS = 35;
 
-    private static final String[] CONTROL_HUB_LABELS = {
-            "CH0 intake", "CH1 assist (2 motors)", "CH2 flywheel", "CH3 (empty)"};
-    private static final String[] EXPANSION_HUB_LABELS = {
-            "EH0 frontLeft / left pod", "EH1 frontRight / right pod",
-            "EH2 backLeft / strafe pod", "EH3 backRight"};
+    // Short names go last on each row so the numbers stay in fixed columns.
+    // CH1 powers two intake motors. The third intake motor encoder is wired to CH encoder 3.
+    private static final String[] CONTROL_HUB_NAMES = {"intake", "assist x2", "flywheel", "intake3 enc"};
+    private static final String[] EXPANSION_HUB_NAMES = {"FL+L pod", "FR+R pod", "BL+S pod", "BR"};
 
     private final List<LynxModule> hubs;
     private final String[] keys;
     private final boolean[] podEncoder;
+    private final String[] names;
     private final String[] readings;
     private final ElapsedTime sampleTimer = new ElapsedTime();
     private LynxModule.BulkData encoderSnapshot;
@@ -46,12 +46,14 @@ public final class BetaBotMotorPortTelemetry {
                 .thenComparingInt(LynxModule::getModuleAddress));
         keys = new String[hubs.size() * PORTS_PER_HUB];
         podEncoder = new boolean[keys.length];
+        names = new String[keys.length];
         readings = new String[keys.length];
         for (int i = 0; i < keys.length; i++) {
             LynxModule hub = hubs.get(i / PORTS_PER_HUB);
             int port = i % PORTS_PER_HUB;
-            keys[i] = hub.isParent() ? CONTROL_HUB_LABELS[port] : EXPANSION_HUB_LABELS[port];
+            keys[i] = (hub.isParent() ? "CH" : "EH") + port;
             podEncoder[i] = !hub.isParent() && port <= 2;
+            names[i] = hub.isParent() ? CONTROL_HUB_NAMES[port] : EXPANSION_HUB_NAMES[port];
         }
         reset();
     }
@@ -81,6 +83,11 @@ public final class BetaBotMotorPortTelemetry {
         return countsPerSecond * 60.0 / MOTOR_COUNTS_PER_REV;
     }
 
+    /** Motor power as a 5-character percent, or "  off". */
+    public static String percentText(double power) {
+        return power == 0 ? "  off" : String.format(Locale.ROOT, "%+4.0f%%", power * 100);
+    }
+
     private void sampleNextPort() {
         LynxModule hub = hubs.get(nextPort / PORTS_PER_HUB);
         int port = nextPort % PORTS_PER_HUB;
@@ -90,13 +97,13 @@ public final class BetaBotMotorPortTelemetry {
         }
         String encoder;
         if (encoderSnapshot.isFake()) {
-            encoder = "enc n/a";
+            encoder = "   n/a    ";
         } else if (podEncoder[nextPort]) {
-            encoder = String.format(Locale.ROOT, "pod %+d counts/s", encoderSnapshot.getMotorVelocity(port));
+            encoder = String.format(Locale.ROOT, "%+6d c/s", encoderSnapshot.getMotorVelocity(port));
         } else {
-            encoder = String.format(Locale.ROOT, "%+.0f RPM", motorRpm(encoderSnapshot.getMotorVelocity(port)));
+            encoder = String.format(Locale.ROOT, "%+6.0f rpm", motorRpm(encoderSnapshot.getMotorVelocity(port)));
         }
-        readings[nextPort] = readCurrent(hub, port) + " | " + encoder;
+        readings[nextPort] = readCurrent(hub, port) + " " + encoder + " " + names[nextPort];
         nextPort = (nextPort + 1) % keys.length;
     }
 
@@ -105,12 +112,12 @@ public final class BetaBotMotorPortTelemetry {
                 LynxGetADCCommand.Channel.motorCurrent(port), LynxGetADCCommand.Mode.ENGINEERING);
         try {
             int milliamps = command.sendReceive().getValue();
-            return String.format(Locale.ROOT, "%.2f A", milliamps / 1000.0);
+            return String.format(Locale.ROOT, "%5.2fA", milliamps / 1000.0);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return "A n/a";
+            return "  n/aA";
         } catch (LynxNackException e) {
-            return "A n/a";
+            return "  n/aA";
         }
     }
 }

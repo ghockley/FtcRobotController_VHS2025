@@ -54,6 +54,15 @@ public class Intake {
         motor.setPower(intakeRevPower);
     }
 
+    /** Fixed-width command text for the BetaBot Cmd row, e.g. "-80%" or "  off". */
+    public String mainCommandText() {
+        return BetaBotMotorPortTelemetry.percentText(motor.getPower());
+    }
+
+    public String assistCommandText() {
+        return BetaBotMotorPortTelemetry.percentText(intakeAssistant.getPower());
+    }
+
     public String intakeReadout() {
         return motorReadout(motor, RobotConstants.Motor.INTAKE_BASE);
     }

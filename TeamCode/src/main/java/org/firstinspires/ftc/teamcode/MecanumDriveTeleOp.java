@@ -4,6 +4,8 @@ import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.robotcore.external.Telemetry;
+
 import org.firstinspires.ftc.teamcode.robot.BetaBotMotorPortTelemetry;
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
@@ -20,19 +22,19 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
 
     private static final boolean USE_PANELS = true;
     private static final int MECHANISM_READOUT_MS = 250;
-    private static final Set<String> DRIVER_STATION_KEYS = Set.of("COMMAND", "Pedro", "Drive", "X/Y Hold", "Pose",
+    private static final String STICK_KEY = "Stick";
+    private static final Set<String> DRIVER_STATION_KEYS = Set.of(STICK_KEY, "Pedro", "Drive", "X/Y Hold", "Pose",
             "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
-    private static final String FLYWHEEL_STATUS = "Flywheel status";
-    private static final String INTAKE_STATUS = "Intake status";
-    private static final String INTAKE_ASSIST_STATUS = "Intake assist";
+    private static final String CMD_KEY = "Cmd";
+    // Everyday Driver Station keys are at most 5 characters; MONOSPACE keeps the columns aligned.
+    private static final int DRIVER_STATION_KEY_WIDTH = 5;
 
     private RobotBase robotBase;
     private boolean showMechanismStatus;
     private BetaBotMotorPortTelemetry motorPortTelemetry;
     private final ElapsedTime mechanismReadoutTimer = new ElapsedTime();
-    private String flywheelReadout;
-    private String intakeReadout;
-    private String intakeAssistReadout;
+    private boolean mechanismsSampled;
+    private String commandRow;
 
     @Override
     public void init() {
@@ -64,16 +66,20 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         if (showMechanismStatus) {
             keys.remove("Intake running");
             keys.remove("Flywheel");
-            keys.addAll(Set.of(FLYWHEEL_STATUS, INTAKE_STATUS, INTAKE_ASSIST_STATUS));
+            keys.add(CMD_KEY);
             keys.addAll(motorPortTelemetry.driverStationKeys());
             motorPortTelemetry.reset();
         }
         telemetryMirror.setDriverStationKeys(keys);
+        if (showMechanismStatus) {
+            telemetry.setDisplayFormat(Telemetry.DisplayFormat.MONOSPACE);
+            telemetryMirror.setDriverStationKeyWidth(DRIVER_STATION_KEY_WIDTH);
+        }
     }
 
     @Override
     public void loop() {
-        telemetryMirror.addData("COMMAND", String.format(Locale.ROOT,
+        telemetryMirror.addData(STICK_KEY, String.format(Locale.ROOT,
                 "X %+.2f Y %+.2f L/R %+.2f LT %.2f RT %.2f",
                 gamepad1.left_stick_x, 0.0 - gamepad1.left_stick_y,
                 gamepad1.right_stick_x, gamepad1.left_trigger, gamepad1.right_trigger));
@@ -96,15 +102,19 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     }
 
     private void addMechanismStatus() {
-        if (flywheelReadout == null || mechanismReadoutTimer.milliseconds() >= MECHANISM_READOUT_MS) {
-            flywheelReadout = robotBase.getShooter().flywheelReadout();
-            intakeReadout = robotBase.getIntake().intakeReadout();
-            intakeAssistReadout = robotBase.getIntake().assistReadout();
+        if (!mechanismsSampled || mechanismReadoutTimer.milliseconds() >= MECHANISM_READOUT_MS) {
+            // The readouts also write the BetaBotMechanisms log lines while a mechanism is commanded.
+            robotBase.getShooter().flywheelReadout();
+            robotBase.getIntake().intakeReadout();
+            robotBase.getIntake().assistReadout();
+            commandRow = String.format(Locale.ROOT, "int %s ast %s fly %s",
+                    robotBase.getIntake().mainCommandText(),
+                    robotBase.getIntake().assistCommandText(),
+                    robotBase.getShooter().flywheelCommandText());
+            mechanismsSampled = true;
             mechanismReadoutTimer.reset();
         }
-        telemetryMirror.addData(FLYWHEEL_STATUS, flywheelReadout);
-        telemetryMirror.addData(INTAKE_STATUS, intakeReadout);
-        telemetryMirror.addData(INTAKE_ASSIST_STATUS, intakeAssistReadout);
+        telemetryMirror.addData(CMD_KEY, commandRow);
     }
 
     @Override

@@ -37,6 +37,21 @@ public class TelemetryMirror {
         driverStationKeys = keys;
     }
 
+    private int driverStationKeyWidth = 0;
+
+    /** Pads Driver Station keys to one width so values line up in MONOSPACE display. */
+    public void setDriverStationKeyWidth(int width) {
+        driverStationKeyWidth = width;
+    }
+
+    private String driverStationKey(String key) {
+        StringBuilder padded = new StringBuilder(key);
+        while (padded.length() < driverStationKeyWidth) {
+            padded.append(' ');
+        }
+        return padded.toString();
+    }
+
     private boolean showOnDriverStation(String key) {
         return driverStationKeys == null || driverStationKeys.contains(key);
     }
@@ -47,7 +62,7 @@ public class TelemetryMirror {
 
     public void addData(String key, String value, String driverStationValue) {
         if (showOnDriverStation(key)) {
-            ftcTelemetry.addData(key, driverStationValue);
+            ftcTelemetry.addData(driverStationKey(key), driverStationValue);
         }
 
         if (usePanels()) {
@@ -57,7 +72,7 @@ public class TelemetryMirror {
 
     public void addData(String key, Object value) {
         if (showOnDriverStation(key)) {
-            ftcTelemetry.addData(key, value);
+            ftcTelemetry.addData(driverStationKey(key), value);
         }
 
         if (usePanels()) {

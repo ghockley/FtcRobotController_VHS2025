@@ -230,6 +230,17 @@ public class Shooter {
         stopFlywheel(telemetry);
     }
 
+    /** Short command text for the BetaBot Cmd row: off, a target RPM, or a power percent. */
+    public String flywheelCommandText() {
+        if (!flywheelRunning) {
+            return "off";
+        }
+        if (flywheel.getMode() == DcMotor.RunMode.RUN_USING_ENCODER) {
+            return String.format(Locale.ROOT, "%+.0frpm", targetVelocity / FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION);
+        }
+        return BetaBotMotorPortTelemetry.percentText(flywheel.getPower()).trim();
+    }
+
     public String flywheelReadout() {
         String command = "Off";
         if (flywheelRunning) {
