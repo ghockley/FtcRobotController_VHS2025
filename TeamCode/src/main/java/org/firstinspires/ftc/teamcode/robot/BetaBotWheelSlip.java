@@ -21,7 +21,7 @@ import java.util.Locale;
  *
  * No gear ratio or wheel size is needed: each wheel learns its own inches-per-count (with sign)
  * while the robot drives gently and steadily, where wheels do not slip. Until a wheel has learned,
- * it shows "cal". Drive slowly forward and back for a few seconds after START to calibrate.
+ * it shows "cal". Each run starts from the calibration measured on Nov 25, so it works right away.
  * While the robot is nearly still (under 5 in/s), the row shows "." or, if the wheel turns
  * anyway, "spin", because a percentage of almost-zero ground speed means nothing.
  */
@@ -49,6 +49,13 @@ public final class BetaBotWheelSlip {
     private static final int LEARN_MIN_SAMPLES = 60;
     private static final double MIN_SPEED_FOR_PERCENT = 5.0;    // in/s
     private static final int LOG_INTERVAL_MS = 100;
+
+    // Starting calibration, inches of ground travel per encoder count (sign = encoder direction),
+    // fitted from the Nov 25 12:36 TeleOp drive (about 90 steady samples per wheel above 10 in/s).
+    // Each run starts from these and keeps refining them while driving gently.
+    private static final double[] START_INCHES_PER_COUNT = {0.02178, -0.02220, 0.02172, -0.02089};
+    // The starting values count as this many samples at 1000 counts/s, so gentle driving can still move them.
+    private static final double START_WEIGHT = LEARN_MIN_SAMPLES * 1000.0 * 1000.0;
 
     private final Follower follower;
     private final LynxModule controlHub;
@@ -83,6 +90,9 @@ public final class BetaBotWheelSlip {
         expansionHub = child;
         for (int i = 0; i < 4; i++) {
             motors[i] = hardwareMap.tryGet(DcMotor.class, WHEEL_MOTORS[i]);
+            sumCountsSquared[i] = START_WEIGHT;
+            sumGroundTimesCounts[i] = START_INCHES_PER_COUNT[i] * START_WEIGHT;
+            samples[i] = LEARN_MIN_SAMPLES;
         }
     }
 
