@@ -13,6 +13,8 @@ import java.util.Locale;
 public class Intake {
     // The BetaBot 5203 assist encoder reads the motor shaft, before the gearbox.
     private static final double ASSIST_TICKS_PER_MOTOR_REV = 28.0;
+    // Main intake reports a generic motor type. Use the assist scale as a provisional estimate.
+    private static final double ESTIMATED_MAIN_TICKS_PER_MOTOR_REV = ASSIST_TICKS_PER_MOTOR_REV;
     private final DcMotor motor;
     private final DcMotor intakeAssistant;
     private boolean intakeRunning = false;
@@ -58,14 +60,14 @@ public class Intake {
     }
 
     public String intakeReadout() {
-        return motorReadout(motor, RobotConstants.Motor.INTAKE_BASE, 0);
+        return motorReadout(motor, RobotConstants.Motor.INTAKE_BASE, ESTIMATED_MAIN_TICKS_PER_MOTOR_REV, true);
     }
 
     public String assistReadout() {
-        return motorReadout(intakeAssistant, RobotConstants.Motor.INTAKE_ASSISTANT, ASSIST_TICKS_PER_MOTOR_REV);
+        return motorReadout(intakeAssistant, RobotConstants.Motor.INTAKE_ASSISTANT, ASSIST_TICKS_PER_MOTOR_REV, false);
     }
 
-    private String motorReadout(DcMotor motor, String name, double motorShaftTicksPerRev) {
+    private String motorReadout(DcMotor motor, String name, double motorShaftTicksPerRev, boolean estimatedScale) {
         double power = motor.getPower();
         String command = power == 0 ? "Off" : String.format(Locale.ROOT, "%s %+.0f%%",
                 intakeRunning ? "In" : "Reverse", power * 100);
@@ -84,7 +86,10 @@ public class Intake {
         if (!Double.isFinite(ticksPerRev) || ticksPerRev <= 0) {
             return String.format(Locale.ROOT, "%s | Enc %+.0f ticks/s", command, ticksPerSecond);
         }
-        String units = unspecifiedType ? "motor RPM" : "RPM";
+        String units = "RPM";
+        if (unspecifiedType) {
+            units = estimatedScale ? "est. motor RPM" : "motor RPM";
+        }
         return String.format(Locale.ROOT, "%s | Enc %+.0f %s", command, ticksPerSecond * 60.0 / ticksPerRev, units);
     }
 }
