@@ -25,6 +25,7 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private static final int RAMP_STEP_MS = 200;
     private static final int MAX_RAMP_MS = 800;
     private static final double MAX_RAMP_STEP_SECONDS = 0.05;
+    private static final double MANUAL_HOLD_RAMP_SECONDS = 0.25;
     private static final double TURN_HOLD_STICK_THRESHOLD = 0.05;
     private static final double TURN_HOLD_TRANSLATION_THRESHOLD = 0.01;
     private static final double TURN_HOLD_MAX_START_SPEED_INCHES_PER_SECOND = 1.0;
@@ -55,6 +56,10 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private double forwardCommand;
     private double strafeCommand;
     private double turnCommand;
+    private double appliedForward;
+    private double appliedStrafe;
+    private double appliedTurn;
+    private double holdRampRemainingSeconds;
     private boolean initialized = false;
     private final boolean ROBOT_CENTRIC_DRIVE = true;
 
@@ -96,16 +101,16 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
 
         double driveSpeed = getDriveSpeed(driveGamepad);
         updateRampTime(driveGamepad);
-        // Clamp the time step so a stalled loop cannot jump directly to the stick target.
-        double elapsedSeconds = Math.min(driveTimer.seconds(), MAX_RAMP_STEP_SECONDS);
+        double loopSeconds = driveTimer.seconds();
         driveTimer.reset();
 
         holdButton.update(driveGamepad.left_trigger != 0);
 
         if (holdButton.isHeld()) {
-            this.hold();
-            telemetryMirror.addData("Pedro", "HOLD (left trigger)");
+            rampIntoManualHold(loopSeconds, telemetryMirror);
         } else {
+            // Clamp the stick ramp so a stalled loop cannot jump directly to the target.
+            double elapsedSeconds = Math.min(loopSeconds, MAX_RAMP_STEP_SECONDS);
             boolean turnHoldArmed = turnPositionHoldAvailable && driveGamepad.right_trigger > 0.5
                     && Math.hypot(driveGamepad.left_stick_x, driveGamepad.left_stick_y) <= TURN_HOLD_STICK_THRESHOLD;
             boolean turnRequested = Math.abs(driveGamepad.right_stick_x) > TURN_HOLD_STICK_THRESHOLD;
@@ -131,6 +136,33 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         String rampSetting = rampTimeMs == 0 ? "Off" : rampTimeMs + " ms";
         telemetryMirror.addData("Drive ramp (LB slower / RB faster)", rampSetting);
         telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / ramp " + rampSetting);
+    }
+
+    private void rampIntoManualHold(double elapsedSeconds, TelemetryMirror telemetryMirror) {
+        turnPositionHold.reset();
+        if (holdButton.pressed()) {
+            holdRampRemainingSeconds = MANUAL_HOLD_RAMP_SECONDS;
+            elapsedSeconds = 0.0;
+        }
+
+        boolean driving = appliedForward != 0.0 || appliedStrafe != 0.0 || appliedTurn != 0.0;
+        if (driving && elapsedSeconds < holdRampRemainingSeconds) {
+            double remaining = holdRampRemainingSeconds - elapsedSeconds;
+            double fraction = remaining / holdRampRemainingSeconds;
+            holdRampRemainingSeconds = remaining;
+
+            // Start with the actual drive request, including any X/Y correction.
+            // Keep the stick ramp in sync in case the driver releases the trigger early.
+            forwardCommand = appliedForward * fraction;
+            strafeCommand = appliedStrafe * fraction;
+            double turn = appliedTurn * fraction;
+            turnCommand = turn / TURN_MAX_SPEED;
+            driveManually(forwardCommand, strafeCommand, turn, telemetryMirror);
+            telemetryMirror.addData("Manual hold", "Ramping down");
+        } else {
+            hold();
+            telemetryMirror.addData("Pedro", "HOLD (left trigger)");
+        }
     }
 
     private void driveWithTurnHold(boolean armed, boolean turnRequested, double elapsedSeconds,
@@ -190,6 +222,7 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             init(telemetryMirror, null);
         }
         follower.update();
+        holdButton.update(false);
         resetDriveCommands();
         driveTimer.reset();
         double turnSpeed = -TURN_MAX_SPEED * trackingGamepad.right_stick_x;
@@ -198,6 +231,9 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
 
     private void driveManually(double forward, double strafe, double turn, TelemetryMirror telemetryMirror) {
         follower.manual(forward, strafe, turn);
+        appliedForward = forward;
+        appliedStrafe = strafe;
+        appliedTurn = turn;
         telemetryMirror.addData("Pedro", String.format(Locale.ROOT,
                 "FWD %+.2f STR %+.2f TURN %+.2f", forward, strafe, turn));
     }
@@ -216,6 +252,10 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         forwardCommand = 0.0;
         strafeCommand = 0.0;
         turnCommand = 0.0;
+        appliedForward = 0.0;
+        appliedStrafe = 0.0;
+        appliedTurn = 0.0;
+        holdRampRemainingSeconds = 0.0;
     }
 
     private double getDriveSpeed(Gamepad driveGamepad) {
