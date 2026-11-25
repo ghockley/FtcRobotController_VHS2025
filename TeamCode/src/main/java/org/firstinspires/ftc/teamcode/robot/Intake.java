@@ -3,12 +3,16 @@ package org.firstinspires.ftc.teamcode.robot;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
+import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
 
 import java.util.Locale;
 
 public class Intake {
+    // The BetaBot 5203 assist encoder reads the motor shaft, before the gearbox.
+    private static final double ASSIST_TICKS_PER_MOTOR_REV = 28.0;
     private final DcMotor motor;
     private final DcMotor intakeAssistant;
     private boolean intakeRunning = false;
@@ -54,19 +58,30 @@ public class Intake {
     }
 
     public String intakeReadout() {
-        return motorReadout(motor);
+        return motorReadout(motor, RobotConstants.Motor.INTAKE_BASE, 0);
     }
 
     public String assistReadout() {
-        return motorReadout(intakeAssistant);
+        return motorReadout(intakeAssistant, RobotConstants.Motor.INTAKE_ASSISTANT, ASSIST_TICKS_PER_MOTOR_REV);
     }
 
-    private String motorReadout(DcMotor motor) {
+    private String motorReadout(DcMotor motor, String name, double motorShaftTicksPerRev) {
         double power = motor.getPower();
         String command = power == 0 ? "Off" : String.format(Locale.ROOT, "%s %+.0f%%",
                 intakeRunning ? "In" : "Reverse", power * 100);
-        double velocity = motor instanceof DcMotorEx ? ((DcMotorEx) motor).getVelocity() : Double.NaN;
-        String speed = Double.isFinite(velocity) ? String.format(Locale.ROOT, "%+.0f ticks/s", velocity) : "speed n/a";
-        return String.format(Locale.ROOT, "%s | Enc %s, %+d ticks", command, speed, motor.getCurrentPosition());
+        double ticksPerSecond = motor instanceof DcMotorEx ? ((DcMotorEx) motor).getVelocity() : Double.NaN;
+        if (power != 0) {
+            RobotLog.ii("BetaBotMechanisms", "%s command=%s encoder=%+.1f ticks/s position=%+d ticks",
+                    name, command, ticksPerSecond, motor.getCurrentPosition());
+        }
+
+        MotorConfigurationType type = motor.getMotorType();
+        boolean unspecifiedType = type.getXmlTag().equals(MotorConfigurationType.getUnspecifiedMotorType().getXmlTag());
+        double ticksPerRev = unspecifiedType ? motorShaftTicksPerRev : type.getTicksPerRev();
+        if (!Double.isFinite(ticksPerSecond) || !Double.isFinite(ticksPerRev) || ticksPerRev <= 0) {
+            return command + " | Enc RPM n/a";
+        }
+        String units = unspecifiedType ? "motor RPM" : "RPM";
+        return String.format(Locale.ROOT, "%s | Enc %+.0f %s", command, ticksPerSecond * 60.0 / ticksPerRev, units);
     }
 }

@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.teamcode.utils.DButton;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
@@ -239,9 +240,14 @@ public class Shooter {
                 command = String.format(Locale.ROOT, "Cmd %+.0f%% power", flywheel.getPower() * 100);
             }
         }
-        double measuredRpm = flywheel.getVelocity() / FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION;
-        String speed = Double.isFinite(measuredRpm) ? String.format(Locale.ROOT, "%+.0f RPM", measuredRpm) : "speed n/a";
-        return String.format(Locale.ROOT, "%s | Enc %s, %+d ticks", command, speed, flywheel.getCurrentPosition());
+        double ticksPerSecond = flywheel.getVelocity();
+        if (flywheelRunning) {
+            RobotLog.ii("BetaBotMechanisms", "flywheel command=%s encoder=%+.1f ticks/s position=%+d ticks",
+                    command, ticksPerSecond, flywheel.getCurrentPosition());
+        }
+        double measuredRpm = ticksPerSecond / FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION;
+        String speed = Double.isFinite(measuredRpm) ? String.format(Locale.ROOT, "%+.0f RPM", measuredRpm) : "RPM n/a";
+        return command + " | Enc " + speed;
     }
 
     public boolean readyToFire(TelemetryMirror telemetryMirror) {
