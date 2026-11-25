@@ -1,9 +1,12 @@
 package org.firstinspires.ftc.teamcode.robot;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
 
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
+
+import java.util.Locale;
 
 public class Intake {
     private final DcMotor motor;
@@ -48,5 +51,22 @@ public class Intake {
     public void momentaryReverse(TelemetryMirror telemetryMirror) {
         intakeAssistant.setPower(-intakeRevPower);
         motor.setPower(intakeRevPower);
+    }
+
+    public String intakeReadout() {
+        return motorReadout(motor);
+    }
+
+    public String assistReadout() {
+        return motorReadout(intakeAssistant);
+    }
+
+    private String motorReadout(DcMotor motor) {
+        double power = motor.getPower();
+        String command = power == 0 ? "Off" : String.format(Locale.ROOT, "%s %+.0f%%",
+                intakeRunning ? "In" : "Reverse", power * 100);
+        double velocity = motor instanceof DcMotorEx ? ((DcMotorEx) motor).getVelocity() : Double.NaN;
+        String speed = Double.isFinite(velocity) ? String.format(Locale.ROOT, "%+.0f ticks/s", velocity) : "speed n/a";
+        return String.format(Locale.ROOT, "%s | Enc %s, %+d ticks", command, speed, motor.getCurrentPosition());
     }
 }

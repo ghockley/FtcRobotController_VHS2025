@@ -2,11 +2,13 @@ package org.firstinspires.ftc.teamcode;
 
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
 
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
@@ -16,10 +18,19 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     public static final String TELE_OP = "TeleOp";
 
     private static final boolean USE_PANELS = true;
+    private static final int MECHANISM_READOUT_MS = 250;
     private static final Set<String> DRIVER_STATION_KEYS = Set.of("COMMAND", "Pedro", "Drive", "X/Y Hold", "Pose",
             "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
+    private static final String FLYWHEEL_STATUS = "Flywheel status";
+    private static final String INTAKE_STATUS = "Intake status";
+    private static final String INTAKE_ASSIST_STATUS = "Intake assist";
 
     private RobotBase robotBase;
+    private boolean showMechanismStatus;
+    private final ElapsedTime mechanismReadoutTimer = new ElapsedTime();
+    private String flywheelReadout;
+    private String intakeReadout;
+    private String intakeAssistReadout;
 
     @Override
     public void init() {
@@ -31,6 +42,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.update();
 
         robotBase = RobotBase.createForTeleOp(hardwareMap, enableTurnPositionHold());
+        showMechanismStatus = RobotBase.robotId(hardwareMap) == RobotBase.RobotId.BETABOT;
         follower = robotBase.getFollower();
         follower.setPose(new Poses(Poses.Alliance.BLUE).get(Poses.NamedPose.LOWER_WALL_START));
         super.init();
@@ -43,7 +55,13 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     @Override
     public void start() {
         telemetryMirror.setTelemetry(telemetry);
-        telemetryMirror.setDriverStationKeys(DRIVER_STATION_KEYS);
+        Set<String> keys = new HashSet<>(DRIVER_STATION_KEYS);
+        if (showMechanismStatus) {
+            keys.remove("Intake running");
+            keys.remove("Flywheel");
+            keys.addAll(Set.of(FLYWHEEL_STATUS, INTAKE_STATUS, INTAKE_ASSIST_STATUS));
+        }
+        telemetryMirror.setDriverStationKeys(keys);
     }
 
     @Override
@@ -55,6 +73,9 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         // Apply the queued drive command in the same order as the working TeleOp build.
         follower.update();
         robotBase.run(gamepad1, gamepad2, telemetryMirror);
+        if (showMechanismStatus) {
+            addMechanismStatus();
+        }
         Pose pose = follower.pose();
         double heading = Math.toDegrees(pose.heading());
         telemetryMirror.addData("Pose", String.format(Locale.ROOT, "X %.2f Y %.2f H %.1f deg",
@@ -64,6 +85,18 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.addData("heading", heading);
         telemetryMirror.update();
         super.loop();
+    }
+
+    private void addMechanismStatus() {
+        if (flywheelReadout == null || mechanismReadoutTimer.milliseconds() >= MECHANISM_READOUT_MS) {
+            flywheelReadout = robotBase.getShooter().flywheelReadout();
+            intakeReadout = robotBase.getIntake().intakeReadout();
+            intakeAssistReadout = robotBase.getIntake().assistReadout();
+            mechanismReadoutTimer.reset();
+        }
+        telemetryMirror.addData(FLYWHEEL_STATUS, flywheelReadout);
+        telemetryMirror.addData(INTAKE_STATUS, intakeReadout);
+        telemetryMirror.addData(INTAKE_ASSIST_STATUS, intakeAssistReadout);
     }
 
     @Override

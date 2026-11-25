@@ -12,6 +12,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.utils.DButton;
 import org.firstinspires.ftc.teamcode.utils.TelemetryMirror;
 
+import java.util.Locale;
+
 public class Shooter {
     public static final String STOPPED = "stopped";
     public static final String FIRING = "firing";
@@ -225,6 +227,21 @@ public class Shooter {
 
     public void stop(TelemetryMirror telemetry) {
         stopFlywheel(telemetry);
+    }
+
+    public String flywheelReadout() {
+        String command = "Off";
+        if (flywheelRunning) {
+            if (flywheel.getMode() == DcMotor.RunMode.RUN_USING_ENCODER) {
+                command = String.format(Locale.ROOT, "Cmd %+.0f RPM",
+                        targetVelocity / FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION);
+            } else {
+                command = String.format(Locale.ROOT, "Cmd %+.0f%% power", flywheel.getPower() * 100);
+            }
+        }
+        double measuredRpm = flywheel.getVelocity() / FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION;
+        String speed = Double.isFinite(measuredRpm) ? String.format(Locale.ROOT, "%+.0f RPM", measuredRpm) : "speed n/a";
+        return String.format(Locale.ROOT, "%s | Enc %s, %+d ticks", command, speed, flywheel.getCurrentPosition());
     }
 
     public boolean readyToFire(TelemetryMirror telemetryMirror) {
