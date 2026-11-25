@@ -17,12 +17,20 @@ public class RobotConstants {
         public static final String COLLECT_SERVO = "collect servo";
     }
 
+    public static final class Camera {
+        public static final String LIMELIGHT = "limelight";
+    }
+
     public static final class EncoderWheel {
         //public static final String LEFT = Wheel.BACK_LEFT; // "enc_left"; // port 2 // orig
         public static final String LEFT = Wheel.FRONT_LEFT; // 0
         //public static final String CENTER = Wheel.FRONT_RIGHT; // "enc_center"; // port 1 // orig
         public static final String CENTER = Wheel.BACK_LEFT; // 2
         public static final String RIGHT = Wheel.FRONT_RIGHT; // "enc_right"; // port 1
+    }
+
+    public static final class Sensor {
+        public static final String IMU = "imu";
     }
 
 }
