@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.robot;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.lynx.LynxNackException;
 import com.qualcomm.hardware.lynx.commands.core.LynxGetADCCommand;
+import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -26,15 +27,24 @@ public final class BetaBotMotorPortTelemetry {
     private static final int PORTS_PER_HUB = 4;
     private static final int PORT_SAMPLE_INTERVAL_MS = 35;
 
-    // Short names go last on each row so the numbers stay in fixed columns.
+    // Columns: command, amps, encoder speed, short name. Names go last so numbers stay aligned.
     // CH1 powers two intake motors. The third intake motor encoder is wired to CH encoder 3.
-    private static final String[] CONTROL_HUB_NAMES = {"intake", "assist x2", "flywheel", "intake3 enc"};
-    private static final String[] EXPANSION_HUB_NAMES = {"FL+L pod", "FR+R pod", "BL+S pod", "BR"};
+    // EH0-2 encoders are the odometry pods (left, right, strafe), shown in counts/s.
+    private static final String[] CONTROL_HUB_NAMES = {"intake", "assist2", "flywheel", "intake3"};
+    private static final String[] EXPANSION_HUB_NAMES = {"FL", "FR", "BL", "BR"};
+    private static final String[] CONTROL_HUB_MOTORS = {
+            RobotConstants.Motor.INTAKE_BASE, RobotConstants.Motor.INTAKE_ASSISTANT, RobotConstants.Motor.FLYWHEEL, null};
+    private static final String[] EXPANSION_HUB_MOTORS = {
+            RobotConstants.Wheel.FRONT_LEFT, RobotConstants.Wheel.FRONT_RIGHT,
+            RobotConstants.Wheel.BACK_LEFT, RobotConstants.Wheel.BACK_RIGHT};
+    public static final String FLYWHEEL_KEY = "CH2";
 
     private final List<LynxModule> hubs;
     private final String[] keys;
     private final boolean[] podEncoder;
     private final String[] names;
+    private final DcMotor[] motors;
+    private final String[] commandOverrides;
     private final String[] readings;
     private final ElapsedTime sampleTimer = new ElapsedTime();
     private LynxModule.BulkData encoderSnapshot;
@@ -47,6 +57,8 @@ public final class BetaBotMotorPortTelemetry {
         keys = new String[hubs.size() * PORTS_PER_HUB];
         podEncoder = new boolean[keys.length];
         names = new String[keys.length];
+        motors = new DcMotor[keys.length];
+        commandOverrides = new String[keys.length];
         readings = new String[keys.length];
         for (int i = 0; i < keys.length; i++) {
             LynxModule hub = hubs.get(i / PORTS_PER_HUB);
@@ -54,6 +66,8 @@ public final class BetaBotMotorPortTelemetry {
             keys[i] = (hub.isParent() ? "CH" : "EH") + port;
             podEncoder[i] = !hub.isParent() && port <= 2;
             names[i] = hub.isParent() ? CONTROL_HUB_NAMES[port] : EXPANSION_HUB_NAMES[port];
+            String motorName = hub.isParent() ? CONTROL_HUB_MOTORS[port] : EXPANSION_HUB_MOTORS[port];
+            motors[i] = motorName == null ? null : hardwareMap.tryGet(DcMotor.class, motorName);
         }
         reset();
     }
@@ -63,7 +77,7 @@ public final class BetaBotMotorPortTelemetry {
     }
 
     public void reset() {
-        Arrays.fill(readings, "waiting");
+        Arrays.fill(readings, "  ...waiting...  ");
         nextPort = 0;
         sampleTimer.reset();
     }
@@ -74,8 +88,25 @@ public final class BetaBotMotorPortTelemetry {
             sampleTimer.reset();
         }
         for (int i = 0; i < keys.length; i++) {
-            telemetry.addData(keys[i], readings[i]);
+            telemetry.addData(keys[i], commandText(i) + " " + readings[i] + " " + names[i]);
         }
+    }
+
+    /** Replaces the command column for one port, e.g. the flywheel, whose power reading is not its command. */
+    public void setCommandText(String key, String text) {
+        for (int i = 0; i < keys.length; i++) {
+            if (keys[i].equals(key)) {
+                commandOverrides[i] = text;
+            }
+        }
+    }
+
+    // Final applied power, after every drive input, ramp and limit: what the hub is sending the motor.
+    private String commandText(int i) {
+        if (commandOverrides[i] != null) {
+            return commandOverrides[i];
+        }
+        return motors[i] == null ? "    -" : percentText(motors[i].getPower());
     }
 
     /** Signed motor-shaft RPM from encoder counts per second, same for every BetaBot motor. */
@@ -103,7 +134,7 @@ public final class BetaBotMotorPortTelemetry {
         } else {
             encoder = String.format(Locale.ROOT, "%+6.0f rpm", motorRpm(encoderSnapshot.getMotorVelocity(port)));
         }
-        readings[nextPort] = readCurrent(hub, port) + " " + encoder + " " + names[nextPort];
+        readings[nextPort] = readCurrent(hub, port) + " " + encoder;
         nextPort = (nextPort + 1) % keys.length;
     }
 

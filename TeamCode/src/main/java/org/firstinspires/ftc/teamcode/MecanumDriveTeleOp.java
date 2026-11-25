@@ -25,7 +25,6 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private static final String STICK_KEY = "Stick";
     private static final Set<String> DRIVER_STATION_KEYS = Set.of(STICK_KEY, "Pedro", "Drive", "X/Y Hold", "Pose",
             "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
-    private static final String CMD_KEY = "Cmd";
     // Everyday Driver Station keys are at most 5 characters; MONOSPACE keeps the columns aligned.
     private static final int DRIVER_STATION_KEY_WIDTH = 5;
 
@@ -34,7 +33,6 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private BetaBotMotorPortTelemetry motorPortTelemetry;
     private final ElapsedTime mechanismReadoutTimer = new ElapsedTime();
     private boolean mechanismsSampled;
-    private String commandRow;
 
     @Override
     public void init() {
@@ -66,7 +64,6 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         if (showMechanismStatus) {
             keys.remove("Intake running");
             keys.remove("Flywheel");
-            keys.add(CMD_KEY);
             keys.addAll(motorPortTelemetry.driverStationKeys());
             motorPortTelemetry.reset();
         }
@@ -107,14 +104,12 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
             robotBase.getShooter().flywheelReadout();
             robotBase.getIntake().intakeReadout();
             robotBase.getIntake().assistReadout();
-            commandRow = String.format(Locale.ROOT, "int %s ast %s fly %s",
-                    robotBase.getIntake().mainCommandText(),
-                    robotBase.getIntake().assistCommandText(),
-                    robotBase.getShooter().flywheelCommandText());
+            // The flywheel runs on a velocity target, so show on/off instead of its power reading.
+            boolean flywheelOn = !robotBase.getShooter().flywheelCommandText().equals("off");
+            motorPortTelemetry.setCommandText(BetaBotMotorPortTelemetry.FLYWHEEL_KEY, flywheelOn ? "   on" : "  off");
             mechanismsSampled = true;
             mechanismReadoutTimer.reset();
         }
-        telemetryMirror.addData(CMD_KEY, commandRow);
     }
 
     @Override
