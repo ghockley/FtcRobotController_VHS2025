@@ -52,7 +52,8 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private final ElapsedTime driveTimer = new ElapsedTime();
 
     private double driveSpeedModifier = 1.0;
-    private int rampTimeMs = 400;
+    private int rampUpTimeMs = 400;
+    private int rampDownTimeMs = 200;
     private double forwardCommand;
     private double strafeCommand;
     private double turnCommand;
@@ -114,28 +115,56 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
             boolean turnHoldArmed = turnPositionHoldAvailable && driveGamepad.right_trigger > 0.5
                     && Math.hypot(driveGamepad.left_stick_x, driveGamepad.left_stick_y) <= TURN_HOLD_STICK_THRESHOLD;
             boolean turnRequested = Math.abs(driveGamepad.right_stick_x) > TURN_HOLD_STICK_THRESHOLD;
-            // Off allows the full stick change, including a reversal, in one loop.
-            double maxChange = rampTimeMs == 0 ? Double.POSITIVE_INFINITY : elapsedSeconds * 1000.0 / rampTimeMs;
             double forwardTarget = turnHoldArmed ? 0.0 : -driveGamepad.left_stick_y * driveSpeed;
             double strafeTarget = turnHoldArmed ? 0.0 : -driveGamepad.left_stick_x * driveSpeed;
             double forwardDelta = forwardTarget - forwardCommand;
             double strafeDelta = strafeTarget - strafeCommand;
-            double translationDelta = Math.hypot(forwardDelta, strafeDelta);
-            double fraction = translationDelta > maxChange ? maxChange / translationDelta : 1.0;
+            double fraction = stickRampFraction(forwardCommand, strafeCommand, forwardDelta,
+                    strafeDelta, elapsedSeconds, rampUpTimeMs, rampDownTimeMs);
             forwardCommand += forwardDelta * fraction;
             strafeCommand += strafeDelta * fraction;
             // Ramp in units of full turn authority. The preset and turn ceiling are separate limits.
             double turnLimit = Math.min(driveSpeed, TURN_MAX_SPEED) / TURN_MAX_SPEED;
             double turnTarget = turnHoldArmed && !turnRequested ? 0.0 : -driveGamepad.right_stick_x * turnLimit;
-            turnCommand += Range.clip(turnTarget - turnCommand, -maxChange, maxChange);
+            double turnDelta = turnTarget - turnCommand;
+            turnCommand += turnDelta * stickRampFraction(turnCommand, 0.0, turnDelta, 0.0,
+                    elapsedSeconds, rampUpTimeMs, rampDownTimeMs);
             turnCommand = Range.clip(turnCommand, -turnLimit, turnLimit);
             driveWithTurnHold(turnHoldArmed, turnRequested, elapsedSeconds, telemetryMirror);
         }
 
         telemetryMirror.addData("Drive command limit", Math.round(driveSpeed * 100) + "%");
-        String rampSetting = rampTimeMs == 0 ? "Off" : rampTimeMs + " ms";
-        telemetryMirror.addData("Drive ramp (LB slower / RB faster)", rampSetting);
-        telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / ramp " + rampSetting);
+        String rampUp = formatRampTime(rampUpTimeMs);
+        String rampDown = formatRampTime(rampDownTimeMs);
+        telemetryMirror.addData("Drive ramp up (LB slower / RB faster)", rampUp);
+        telemetryMirror.addData("Drive ramp down (hold X with LB/RB)", rampDown);
+        telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / up " + rampUp + " / down " + rampDown);
+    }
+
+    static double stickRampFraction(double forward, double strafe, double forwardDelta, double strafeDelta,
+                                    double elapsedSeconds, int rampUpMs, int rampDownMs) {
+        double distance = Math.hypot(forwardDelta, strafeDelta);
+        if (distance == 0.0) {
+            return 1.0;
+        }
+
+        // The command magnitude decreases up to the closest point to zero, then increases.
+        // Following the same line keeps forward and strafe coordinated during a reversal.
+        double projection = -(forward * forwardDelta + strafe * strafeDelta) / distance;
+        double slowingDistance = Range.clip(projection, 0.0, distance);
+        double slowingSeconds = slowingDistance * rampDownMs / 1000.0;
+        if (elapsedSeconds < slowingSeconds) {
+            return elapsedSeconds * 1000.0 / rampDownMs / distance;
+        }
+        if (rampUpMs == 0) {
+            return 1.0;
+        }
+        double speedingDistance = (elapsedSeconds - slowingSeconds) * 1000.0 / rampUpMs;
+        return Math.min(1.0, (slowingDistance + speedingDistance) / distance);
+    }
+
+    private static String formatRampTime(int milliseconds) {
+        return milliseconds == 0 ? "Off" : milliseconds + " ms";
     }
 
     private void rampIntoManualHold(double elapsedSeconds, TelemetryMirror telemetryMirror) {
@@ -243,7 +272,11 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         rampFaster.update(gamepad.right_bumper);
         if (rampSlower.pressed() != rampFaster.pressed()) {
             int adjustment = rampSlower.pressed() ? RAMP_STEP_MS : -RAMP_STEP_MS;
-            rampTimeMs = Range.clip(rampTimeMs + adjustment, 0, MAX_RAMP_MS);
+            if (gamepad.x) {
+                rampDownTimeMs = Range.clip(rampDownTimeMs + adjustment, 0, MAX_RAMP_MS);
+            } else {
+                rampUpTimeMs = Range.clip(rampUpTimeMs + adjustment, 0, MAX_RAMP_MS);
+            }
         }
     }
 
