@@ -34,7 +34,7 @@ class PodCalibrationTest {
         assertEquals(leftY, cal.leftPodY, 0.01);
         assertEquals(rightY, cal.rightPodY, 0.01);
         assertEquals(strafeX, cal.strafePodX, 0.01);
-        assertTrue(cal.summary().contains("strafePodX: -7.18") || cal.summary().contains("strafePodX: -7.19"));
+        assertTrue(cal.summary().contains("strafeX -7.18") || cal.summary().contains("strafeX -7.19"));
     }
 
     @Test

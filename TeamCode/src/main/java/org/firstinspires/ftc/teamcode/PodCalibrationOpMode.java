@@ -118,22 +118,37 @@ public class PodCalibrationOpMode extends OpMode {
         showScreen();
     }
 
+    /**
+     * One page: live counts, then a checklist line per step (X / Y / B) showing what it saved,
+     * then the results, then the instructions at the bottom.
+     */
     private void showScreen() {
         long[] d = counts();
-        telemetry.addData("Pods", String.format(Locale.ROOT, "L%+7d R%+7d S%+7d", d[0], d[1], d[2]));
-        telemetry.addData("Push", String.format(Locale.ROOT, "D %.0f in  N %d turn%s", distance, turns, turns == 1 ? "" : "s"));
-        telemetry.addData("Last", lastAction);
+        telemetry.addLine(String.format(Locale.ROOT, "Now  L%+7d R%+7d S%+7d", d[0], d[1], d[2]));
+        telemetry.addLine(String.format(Locale.ROOT, "Set  D %.0f in, N %d turn%s", distance, turns, turns == 1 ? "" : "s"));
+        telemetry.addLine(cal.forwardCounts == null ? "X fwd  --  not done"
+                : String.format(Locale.ROOT, "X fwd  OK  L%+d R%+d", cal.forwardCounts[0], cal.forwardCounts[1]));
+        telemetry.addLine(cal.strafeCounts == null ? "Y left --  not done"
+                : String.format(Locale.ROOT, "Y left OK  S%+d", cal.strafeCounts[2]));
+        telemetry.addLine(cal.turnCounts == null ? "B turn --  not done"
+                : String.format(Locale.ROOT, "B turn OK  L%+d R%+d S%+d", cal.turnCounts[0], cal.turnCounts[1], cal.turnCounts[2]));
         for (String line : cal.summary().split("\n")) {
             if (!line.isEmpty()) {
-                int colon = line.indexOf(':');
-                telemetry.addData(line.substring(0, colon), line.substring(colon + 1).trim());
+                telemetry.addLine(line);
             }
         }
-        if (left == null || right == null || strafe == null) {
-            telemetry.addData("MISSING", "pod motor name not in config: "
-                    + (left == null ? LEFT + " " : "") + (right == null ? RIGHT + " " : "") + (strafe == null ? STRAFE : ""));
+        if (!lastAction.isEmpty()) {
+            telemetry.addLine(lastAction);
         }
-        telemetry.addData("Keys", "A zero  X fwd  Y left  B turn");
+        if (left == null || right == null || strafe == null) {
+            telemetry.addLine("MISSING in config: " + (left == null ? LEFT + " " : "")
+                    + (right == null ? RIGHT + " " : "") + (strafe == null ? STRAFE : ""));
+        }
+        telemetry.addLine("--- steps (gamepad 1) ---");
+        telemetry.addLine("1 A, push fwd D in, X");
+        telemetry.addLine("2 A, push LEFT D in, Y");
+        telemetry.addLine("3 A, spin N turns CCW, B");
+        telemetry.addLine("D-pad up/dn D, lt/rt N");
         telemetry.update();
     }
 
@@ -168,6 +183,10 @@ public class PodCalibrationOpMode extends OpMode {
         double strafeTicksPerInch = Double.NaN;
         double strafeDirection = 1;
         double forwardCrossDuringStrafe = Double.NaN;
+        // Raw counts each step saved (null until done), for the checklist lines.
+        long[] forwardCounts;
+        long[] strafeCounts;
+        long[] turnCounts;
         // Turn step
         double leftPodY = Double.NaN;
         double rightPodY = Double.NaN;
@@ -177,6 +196,7 @@ public class PodCalibrationOpMode extends OpMode {
             if (l == 0 || r == 0) {
                 return "FORWARD not saved: a pod read 0 (L " + l + ", R " + r + "). Check that pod.";
             }
+            forwardCounts = new long[]{l, r, s};
             leftDirection = Math.signum(l);
             rightDirection = Math.signum(r);
             leftTicksPerInch = Math.abs(l) / inches;
@@ -189,6 +209,7 @@ public class PodCalibrationOpMode extends OpMode {
             if (s == 0) {
                 return "STRAFE not saved: strafe pod read 0. Check the pod and its cable.";
             }
+            strafeCounts = new long[]{l, r, s};
             strafeDirection = Math.signum(s);
             strafeTicksPerInch = Math.abs(s) / inches;
             forwardCrossDuringStrafe = ((l + r) / 2.0) / Math.abs(s);
@@ -199,6 +220,7 @@ public class PodCalibrationOpMode extends OpMode {
             if (Double.isNaN(forwardTicksToInches()) || Double.isNaN(strafeTicksToInches())) {
                 return "TURN not saved: do FORWARD (X) and STRAFE (Y) first.";
             }
+            turnCounts = new long[]{l, r, s};
             double theta = 2 * Math.PI * turnCount; // counterclockwise is positive
             // A counterclockwise turn moves a forward pod at y by -y*theta and the strafe pod at x by x*theta.
             leftPodY = -(l * leftDirection) * forwardTicksToInches() / theta;
@@ -227,19 +249,16 @@ public class PodCalibrationOpMode extends OpMode {
         String summary() {
             StringBuilder b = new StringBuilder();
             if (!Double.isNaN(forwardTicksToInches())) {
-                b.append(String.format(Locale.ROOT, "fwdTicksToIn: %.7f%n", forwardTicksToInches()));
-                b.append(String.format(Locale.ROOT, "L/R tpi: %.1f / %.1f (%+.1f%%)%n", leftTicksPerInch, rightTicksPerInch,
+                b.append(String.format(Locale.ROOT, "fwdIn %.7f  L/R %+.1f%%%n", forwardTicksToInches(),
                         100 * (leftTicksPerInch - rightTicksPerInch) / ((leftTicksPerInch + rightTicksPerInch) / 2)));
-                b.append(String.format(Locale.ROOT, "L/R dir: %s / %s%n", direction(leftDirection), direction(rightDirection)));
+                b.append(String.format(Locale.ROOT, "dir L %s  R %s%n", direction(leftDirection), direction(rightDirection)));
             }
             if (!Double.isNaN(strafeTicksToInches())) {
-                b.append(String.format(Locale.ROOT, "strTicksToIn: %.7f%n", strafeTicksToInches()));
-                b.append(String.format(Locale.ROOT, "S dir: %s%n", direction(strafeDirection)));
+                b.append(String.format(Locale.ROOT, "strIn %.7f  S %s%n", strafeTicksToInches(), direction(strafeDirection)));
             }
             if (!Double.isNaN(strafePodX)) {
-                b.append(String.format(Locale.ROOT, "podY L/R in: %+.2f / %+.2f%n", leftPodY, rightPodY));
-                b.append(String.format(Locale.ROOT, "strafePodX: %+.2f in%n", strafePodX));
-                b.append(String.format(Locale.ROOT, "turnTicksToRad: %.7f%n", forwardTicksToInches()));
+                b.append(String.format(Locale.ROOT, "podY L %+.2f R %+.2f in%n", leftPodY, rightPodY));
+                b.append(String.format(Locale.ROOT, "strafeX %+.2f in  turn = fwdIn%n", strafePodX));
             }
             return b.toString();
         }
