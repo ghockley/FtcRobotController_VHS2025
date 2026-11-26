@@ -19,10 +19,11 @@ import java.util.Locale;
  * Three-pod odometry calibration on the Driver Hub, without the Pedro AutoTune web page.
  * Gamepad 1. Drive motors stay unpowered (float); you push the robot by hand.
  *
- *   A ............ zero the pod counts (do this before each push)
+ *   A ............ start a measurement or re-zero the active measurement
  *   X ............ save FORWARD: push the robot straight forward exactly D inches first
  *   Y ............ save STRAFE: push the robot to its left exactly D inches first
  *   B ............ save TURN: rotate the robot N full turns counterclockwise in place first
+ *   BACK ......... discard the active measurement and keep earlier saved steps
  *   D-pad up/down  D +/- 6 inches (default 48)      D-pad left/right  N -/+ 1 turn (default 1)
  *
  * Counts are raw encoder ticks, the same thing Pedro's localizer reads before its direction
@@ -49,6 +50,7 @@ public class PodCalibrationOpMode extends OpMode {
     private final DButton forwardButton = new DButton();
     private final DButton strafeButton = new DButton();
     private final DButton turnButton = new DButton();
+    private final DButton cancelButton = new DButton();
     private final DButton distanceUp = new DButton();
     private final DButton distanceDown = new DButton();
     private final DButton turnsUp = new DButton();
@@ -57,7 +59,13 @@ public class PodCalibrationOpMode extends OpMode {
     private double distance = 48.0;
     private int turns = 1;
     private final Calibration cal = new Calibration();
-    private String lastAction = "Press A, then push forward and press X.";
+    private boolean measuring;
+    private String notice = "Press START to begin.";
+
+    @Override
+    public void start() {
+        notice = "Set D/N, then press A.";
+    }
 
     @Override
     public void init() {
@@ -72,7 +80,7 @@ public class PodCalibrationOpMode extends OpMode {
         left = map.tryGet(DcMotorEx.class, LEFT);
         right = map.tryGet(DcMotorEx.class, RIGHT);
         strafe = map.tryGet(DcMotorEx.class, STRAFE);
-        telemetry.setDisplayFormat(Telemetry.DisplayFormat.MONOSPACE);
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML);
         zeroCounts();
     }
 
@@ -88,69 +96,137 @@ public class PodCalibrationOpMode extends OpMode {
         forwardButton.update(g.x);
         strafeButton.update(g.y);
         turnButton.update(g.b);
+        cancelButton.update(g.back);
         distanceUp.update(g.dpad_up);
         distanceDown.update(g.dpad_down);
         turnsUp.update(g.dpad_right);
         turnsDown.update(g.dpad_left);
 
-        if (distanceUp.pressed()) distance += 6;
-        if (distanceDown.pressed()) distance = Math.max(6, distance - 6);
-        if (turnsUp.pressed()) turns = Math.min(5, turns + 1);
-        if (turnsDown.pressed()) turns = Math.max(1, turns - 1);
-
-        long[] d = counts();
-        if (zeroButton.pressed()) {
-            zeroCounts();
-            lastAction = "Zeroed. Push, then press X / Y / B.";
-        } else if (forwardButton.pressed()) {
-            lastAction = cal.saveForward(d[0], d[1], d[2], distance);
-            zeroCounts();
-        } else if (strafeButton.pressed()) {
-            lastAction = cal.saveStrafe(d[0], d[1], d[2], distance);
-            zeroCounts();
-        } else if (turnButton.pressed()) {
-            lastAction = cal.saveTurn(d[0], d[1], d[2], turns);
-            zeroCounts();
+        if (!measuring) {
+            if (distanceUp.pressed()) distance += 6;
+            if (distanceDown.pressed()) distance = Math.max(6, distance - 6);
+            if (turnsUp.pressed()) turns = Math.min(5, turns + 1);
+            if (turnsDown.pressed()) turns = Math.max(1, turns - 1);
         }
-        if (!lastAction.isEmpty() && (forwardButton.pressed() || strafeButton.pressed() || turnButton.pressed())) {
-            RobotLog.ii(TAG, "%s | %s", lastAction, cal.summary().replace('\n', ' '));
+
+        if (measuring && cancelButton.pressed()) {
+            measuring = false;
+            zeroCounts();
+            notice = "Canceled. Saved steps kept.";
+        } else if (zeroButton.pressed()) {
+            zeroCounts();
+            measuring = true;
+            notice = "Counts zeroed.";
+        } else if (forwardButton.pressed() || strafeButton.pressed() || turnButton.pressed()) {
+            if (measuring) {
+                long[] d = counts();
+                SaveResult result;
+                if (forwardButton.pressed()) {
+                    result = cal.saveForward(d[0], d[1], d[2], distance);
+                } else if (strafeButton.pressed()) {
+                    result = cal.saveStrafe(d[0], d[1], d[2], distance);
+                } else {
+                    result = cal.saveTurn(d[0], d[1], d[2], turns);
+                }
+                notice = result.notice;
+                if (result.saved) {
+                    measuring = false;
+                    zeroCounts();
+                }
+                RobotLog.ii(TAG, "%s | %s", result.log, cal.summary().replace('\n', ' '));
+            } else {
+                notice = "Press A before measuring.";
+            }
         }
         showScreen();
     }
 
-    /**
-     * One page: live counts, then a checklist line per step (X / Y / B) showing what it saved,
-     * then the results, then the instructions at the bottom.
-     */
+    @Override
+    public void stop() {
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.CLASSIC);
+    }
+
     private void showScreen() {
-        long[] d = counts();
-        telemetry.addLine(String.format(Locale.ROOT, "Now  L%+7d R%+7d S%+7d", d[0], d[1], d[2]));
-        telemetry.addLine(String.format(Locale.ROOT, "Set  D %.0f in, N %d turn%s", distance, turns, turns == 1 ? "" : "s"));
-        telemetry.addLine(cal.forwardCounts == null ? "X fwd  --  not done"
-                : String.format(Locale.ROOT, "X fwd  OK  L%+d R%+d", cal.forwardCounts[0], cal.forwardCounts[1]));
-        telemetry.addLine(cal.strafeCounts == null ? "Y left --  not done"
-                : String.format(Locale.ROOT, "Y left OK  S%+d", cal.strafeCounts[2]));
-        telemetry.addLine(cal.turnCounts == null ? "B turn --  not done"
-                : String.format(Locale.ROOT, "B turn OK  L%+d R%+d S%+d", cal.turnCounts[0], cal.turnCounts[1], cal.turnCounts[2]));
-        for (String line : cal.summary().split("\n")) {
-            if (!line.isEmpty()) {
-                telemetry.addLine(line);
-            }
+        String podStatus = String.format(Locale.ROOT, "Pods   L:%s R:%s S:%s",
+                left == null ? "--" : "OK", right == null ? "--" : "OK", strafe == null ? "--" : "OK");
+        String[] rows = screenRows(cal, counts(), distance, turns, measuring, podStatus, notice);
+        for (int i = 0; i < rows.length; i++) {
+            telemetry.addLine(displayRow(rows[i], i == 0 && measuring));
         }
-        if (!lastAction.isEmpty()) {
-            telemetry.addLine(lastAction);
-        }
-        if (left == null || right == null || strafe == null) {
-            telemetry.addLine("MISSING in config: " + (left == null ? LEFT + " " : "")
-                    + (right == null ? RIGHT + " " : "") + (strafe == null ? STRAFE : ""));
-        }
-        telemetry.addLine("--- steps (gamepad 1) ---");
-        telemetry.addLine("1 A, push fwd D in, X");
-        telemetry.addLine("2 A, push LEFT D in, Y");
-        telemetry.addLine("3 A, spin N turns CCW, B (any order)");
-        telemetry.addLine("D-pad up/dn D, lt/rt N");
         telemetry.update();
     }
+
+    // Every state uses the same rows. Empty measurements occupy the numeric columns from INIT.
+    static String[] screenRows(Calibration cal, long[] d, double distance, int turns, boolean measuring,
+                               String podStatus, String notice) {
+        boolean forwardSaved = cal.forwardCounts != null;
+        boolean strafeSaved = cal.strafeCounts != null;
+        boolean offsetsReady = !Double.isNaN(cal.strafePodX);
+        String imbalance = forwardSaved ? String.format(Locale.ROOT, "%+.1f%%",
+                100 * (cal.leftTicksPerInch - cal.rightTicksPerInch)
+                        / ((cal.leftTicksPerInch + cal.rightTicksPerInch) / 2)) : "--";
+        String next;
+        if (measuring) {
+            next = "X fwd / Y left / B CCW";
+        } else if (offsetsReady) {
+            next = "All three steps saved.";
+        } else {
+            next = "A start / X fwd / Y left / B CCW";
+        }
+
+        return new String[]{
+                measuring ? "MODE   >> MEASURING <<" : "MODE   READY",
+                (measuring ? "Locked D" : "D-pad  D") + field(String.format(Locale.ROOT, "%.0f", distance), 4)
+                        + "in U/D  N " + turns + " L/R",
+                "Now   " + tickColumns(d, 0, 1, 2),
+                "X " + (forwardSaved ? "OK " : "-- ") + tickColumns(cal.forwardCounts, 0, 1),
+                "Y " + (strafeSaved ? "OK " : "-- ") + tickColumns(cal.strafeCounts, 2),
+                "B " + (cal.turnCounts != null ? "OK " : "-- ") + tickColumns(cal.turnCounts, 0, 1, 2),
+                "FwdIn " + decimalField(cal.forwardTicksToInches(), "%.7f", 9) + " L/R " + field(imbalance, 7),
+                "Dir L " + field(forwardSaved ? Calibration.direction(cal.leftDirection) : "--", 7)
+                        + " R " + field(forwardSaved ? Calibration.direction(cal.rightDirection) : "--", 7),
+                "StrIn " + decimalField(cal.strafeTicksToInches(), "%.7f", 9)
+                        + " S " + field(strafeSaved ? Calibration.direction(cal.strafeDirection) : "--", 7),
+                "Pod Y L " + decimalField(cal.leftPodY, "%+.2f", 7)
+                        + " R " + decimalField(cal.rightPodY, "%+.2f", 7) + " in",
+                "Str X " + decimalField(cal.strafePodX, "%+.2f", 7) + " in  Turn=Fwd",
+                podStatus,
+                notice,
+                next,
+                measuring ? "BACK cancel / A re-zero" : "Done? STOP, then post 'pull'.",
+        };
+    }
+
+    private static final String POD_LABELS = "LRS";
+
+    private static String tickColumns(long[] counts, int... indices) {
+        StringBuilder result = new StringBuilder();
+        for (int index : indices) {
+            if (result.length() > 0) {
+                result.append(' ');
+            }
+            String value = counts == null ? "--" : String.format(Locale.ROOT, "%+d", counts[index]);
+            result.append(POD_LABELS.charAt(index)).append(field(value, 7));
+        }
+        return result.toString();
+    }
+
+    private static String decimalField(double value, String pattern, int width) {
+        return field(Double.isNaN(value) ? "--" : String.format(Locale.ROOT, pattern, value), width);
+    }
+
+    private static String field(String value, int width) {
+        String bounded = value.length() <= width ? value : "OVR";
+        return String.format(Locale.ROOT, "%" + width + "s", bounded);
+    }
+
+    static String displayRow(String value, boolean emphasized) {
+        String row = String.format(Locale.ROOT, "%-32s", value);
+        String html = "<tt>" + row.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace(" ", "&nbsp;") + "</tt>";
+        return emphasized ? "<font color=\"#FFD166\">" + html + "</font>" : html;
+    }
+
 
     private void zeroCounts() {
         zero[0] = raw(left);
@@ -169,6 +245,18 @@ public class PodCalibrationOpMode extends OpMode {
         }
         int position = motor.getCurrentPosition();
         return motor.getDirection() == DcMotorSimple.Direction.REVERSE ? -position : position;
+    }
+
+    static final class SaveResult {
+        final boolean saved;
+        final String notice;
+        final String log;
+
+        SaveResult(boolean saved, String notice, String log) {
+            this.saved = saved;
+            this.notice = notice;
+            this.log = log;
+        }
     }
 
     /** The math, kept free of hardware so it can be unit tested. */
@@ -192,9 +280,10 @@ public class PodCalibrationOpMode extends OpMode {
         double rightPodY = Double.NaN;
         double strafePodX = Double.NaN;
 
-        String saveForward(long l, long r, long s, double inches) {
+        SaveResult saveForward(long l, long r, long s, double inches) {
             if (l == 0 || r == 0) {
-                return "FORWARD not saved: a pod read 0 (L " + l + ", R " + r + "). Check that pod.";
+                return new SaveResult(false, "Forward: a pod read zero.",
+                        "FORWARD not saved: a pod read 0 (L " + l + ", R " + r + "). Check that pod.");
             }
             forwardCounts = new long[]{l, r, s};
             leftDirection = Math.signum(l);
@@ -203,32 +292,37 @@ public class PodCalibrationOpMode extends OpMode {
             rightTicksPerInch = Math.abs(r) / inches;
             strafeCrossDuringForward = s / ((Math.abs(l) + Math.abs(r)) / 2.0);
             computeOffsets();
-            return String.format(Locale.ROOT, "FORWARD saved: L %d R %d ticks over %.0f in", l, r, inches);
+            return new SaveResult(true, "Forward saved.",
+                    String.format(Locale.ROOT, "FORWARD saved: L %d R %d ticks over %.0f in", l, r, inches));
         }
 
-        String saveStrafe(long l, long r, long s, double inches) {
+        SaveResult saveStrafe(long l, long r, long s, double inches) {
             if (s == 0) {
-                return "STRAFE not saved: strafe pod read 0. Check the pod and its cable.";
+                return new SaveResult(false, "Strafe pod read zero.",
+                        "STRAFE not saved: strafe pod read 0. Check the pod and its cable.");
             }
             strafeCounts = new long[]{l, r, s};
             strafeDirection = Math.signum(s);
             strafeTicksPerInch = Math.abs(s) / inches;
             forwardCrossDuringStrafe = ((l + r) / 2.0) / Math.abs(s);
             computeOffsets();
-            return String.format(Locale.ROOT, "STRAFE saved: S %d (L %d R %d) ticks over %.0f in", s, l, r, inches);
+            return new SaveResult(true, "Strafe saved.",
+                    String.format(Locale.ROOT, "STRAFE saved: S %d (L %d R %d) ticks over %.0f in", s, l, r, inches));
         }
 
         /** Any order: the turn is kept and the offsets are worked out once forward and strafe exist too. */
-        String saveTurn(long l, long r, long s, int turnCount) {
+        SaveResult saveTurn(long l, long r, long s, int turnCount) {
             if (l == 0 && r == 0 && s == 0) {
-                return "TURN not saved: no pod moved. Spin the robot, then press B.";
+                return new SaveResult(false, "Turn: no pod moved.",
+                        "TURN not saved: no pod moved. Spin the robot, then press B.");
             }
             turnCounts = new long[]{l, r, s};
             turnsSaved = turnCount;
             computeOffsets();
-            return String.format(Locale.ROOT, "TURN saved: L %d R %d S %d ticks over %d turn%s%s", l, r, s,
-                    turnCount, turnCount == 1 ? "" : "s",
-                    Double.isNaN(strafePodX) ? " (offsets after X and Y)" : "");
+            boolean waitingForPushes = Double.isNaN(strafePodX);
+            return new SaveResult(true, waitingForPushes ? "Turn saved; needs X and Y." : "Turn saved.",
+                    String.format(Locale.ROOT, "TURN saved: L %d R %d S %d ticks over %d turn%s%s", l, r, s,
+                            turnCount, turnCount == 1 ? "" : "s", waitingForPushes ? " (offsets after X and Y)" : ""));
         }
 
         int turnsSaved;

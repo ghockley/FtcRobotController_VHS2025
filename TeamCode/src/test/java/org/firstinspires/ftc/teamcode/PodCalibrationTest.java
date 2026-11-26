@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PodCalibrationTest {
@@ -51,10 +52,45 @@ class PodCalibrationTest {
     }
 
     @Test
-    void refusesStepsThatReadZeroOrComeOutOfOrder() {
+    void refusesStepsThatReadZero() {
         PodCalibrationOpMode.Calibration cal = new PodCalibrationOpMode.Calibration();
-        assertTrue(cal.saveStrafe(100, 100, 0, 48).startsWith("STRAFE not saved"));
-        assertTrue(cal.saveTurn(0, 0, 0, 1).startsWith("TURN not saved"));
-        assertTrue(cal.saveForward(0, 500, 0, 48).startsWith("FORWARD not saved"));
+        assertFalse(cal.saveStrafe(100, 100, 0, 48).saved);
+        assertFalse(cal.saveTurn(0, 0, 0, 1).saved);
+        assertFalse(cal.saveForward(0, 500, 0, 48).saved);
+    }
+
+    @Test
+    void screenKeepsRowsAcrossReadyMeasuringAndCompleteStates() {
+        PodCalibrationOpMode.Calibration cal = new PodCalibrationOpMode.Calibration();
+        String[] ready = rows(cal, new long[3], false, "Set D/N, then press A.");
+        String[] active = rows(cal, new long[]{9, -10000, Integer.MAX_VALUE}, true, "Counts zeroed.");
+        assertTrue(active[0].contains("MEASURING"));
+        assertTrue(active[2].contains("OVR"));
+        assertTrue(active[14].contains("BACK cancel"));
+        assertTrue(ready[14].contains("STOP, then post 'pull'"));
+
+        cal.saveForward(-24672, -24648, 0, 48);
+        cal.saveStrafe(278, 100, 24399, 48);
+        cal.saveTurn(10361, -7663, -23595, 1);
+        String[] complete = rows(cal, new long[3], false, "Turn saved.");
+        assertTrue(complete[13].contains("All three steps saved"));
+        assertTrue(complete[14].contains("STOP, then post 'pull'"));
+
+        assertEquals(ready.length, active.length);
+        assertEquals(ready.length, complete.length);
+        for (int i = 0; i < ready.length; i++) {
+            assertEquals(displayWidth(ready[i], false), displayWidth(active[i], i == 0));
+            assertEquals(displayWidth(ready[i], false), displayWidth(complete[i], false));
+        }
+    }
+
+    private static String[] rows(PodCalibrationOpMode.Calibration cal, long[] ticks,
+                                 boolean measuring, String notice) {
+        return PodCalibrationOpMode.screenRows(cal, ticks, 48, 1, measuring, "Pods L:OK R:OK S:OK", notice);
+    }
+
+    private static int displayWidth(String row, boolean highlighted) {
+        return PodCalibrationOpMode.displayRow(row, highlighted).replaceAll("<[^>]+>", "")
+                .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").length();
     }
 }
