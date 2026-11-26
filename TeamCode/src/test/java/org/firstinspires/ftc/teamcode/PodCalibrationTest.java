@@ -66,7 +66,9 @@ class PodCalibrationTest {
         String[] active = rows(cal, new long[]{9, -10000, Integer.MAX_VALUE}, true, "Counts zeroed.");
         assertTrue(active[0].contains("MEASURING"));
         assertTrue(active[2].contains("OVR"));
-        assertTrue(active[14].contains("BACK cancel"));
+        assertTrue(active[14].contains("A cancel"));
+        assertTrue(ready[0].contains("LB+RB reject"));
+        assertFalse(active[0].contains("reject"));
         assertTrue(ready[14].contains("STOP, then post 'pull'"));
 
         cal.saveForward(-24672, -24648, 0, 48);

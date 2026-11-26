@@ -13,17 +13,18 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.robot.RobotConstants;
 import org.firstinspires.ftc.teamcode.utils.DButton;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
  * Three-pod odometry calibration on the Driver Hub, without the Pedro AutoTune web page.
  * Gamepad 1. Drive motors stay unpowered (float); you push the robot by hand.
  *
- *   A ............ start a measurement or re-zero the active measurement
+ *   A ............ start when idle, cancel the active measurement when measuring
  *   X ............ save FORWARD: push the robot straight forward exactly D inches first
  *   Y ............ save STRAFE: push the robot to its left exactly D inches first
  *   B ............ save TURN: rotate the robot N full turns counterclockwise in place first
- *   BACK ......... discard the active measurement and keep earlier saved steps
+ *   LB + RB ...... reject the saved measurement set while idle
  *   D-pad up/down  D +/- 6 inches (default 48)      D-pad left/right  N -/+ 1 turn (default 1)
  *
  * Counts are raw encoder ticks, the same thing Pedro's localizer reads before its direction
@@ -46,11 +47,11 @@ public class PodCalibrationOpMode extends OpMode {
     private DcMotorEx strafe;
     private final long[] zero = new long[3];
 
-    private final DButton zeroButton = new DButton();
+    private final DButton measureButton = new DButton();
     private final DButton forwardButton = new DButton();
     private final DButton strafeButton = new DButton();
     private final DButton turnButton = new DButton();
-    private final DButton cancelButton = new DButton();
+    private final DButton rejectButton = new DButton();
     private final DButton distanceUp = new DButton();
     private final DButton distanceDown = new DButton();
     private final DButton turnsUp = new DButton();
@@ -58,7 +59,7 @@ public class PodCalibrationOpMode extends OpMode {
 
     private double distance = 48.0;
     private int turns = 1;
-    private final Calibration cal = new Calibration();
+    private Calibration cal = new Calibration();
     private boolean measuring;
     private String notice = "Press START to begin.";
 
@@ -92,11 +93,11 @@ public class PodCalibrationOpMode extends OpMode {
     @Override
     public void loop() {
         Gamepad g = gamepad1;
-        zeroButton.update(g.a);
+        measureButton.update(g.a);
         forwardButton.update(g.x);
         strafeButton.update(g.y);
         turnButton.update(g.b);
-        cancelButton.update(g.back);
+        rejectButton.update(g.left_bumper && g.right_bumper);
         distanceUp.update(g.dpad_up);
         distanceDown.update(g.dpad_down);
         turnsUp.update(g.dpad_right);
@@ -109,14 +110,12 @@ public class PodCalibrationOpMode extends OpMode {
             if (turnsDown.pressed()) turns = Math.max(1, turns - 1);
         }
 
-        if (measuring && cancelButton.pressed()) {
-            measuring = false;
+        if (measureButton.pressed()) {
             zeroCounts();
-            notice = "Canceled. Saved steps kept.";
-        } else if (zeroButton.pressed()) {
-            zeroCounts();
-            measuring = true;
-            notice = "Counts zeroed.";
+            measuring = !measuring;
+            notice = measuring ? "Counts zeroed." : "Canceled. Saved steps kept.";
+        } else if (!measuring && rejectButton.pressed()) {
+            rejectSavedSet();
         } else if (forwardButton.pressed() || strafeButton.pressed() || turnButton.pressed()) {
             if (measuring) {
                 long[] d = counts();
@@ -139,6 +138,19 @@ public class PodCalibrationOpMode extends OpMode {
             }
         }
         showScreen();
+    }
+
+    private void rejectSavedSet() {
+        if (cal.forwardCounts == null && cal.strafeCounts == null && cal.turnCounts == null) {
+            notice = "No saved measurements.";
+            return;
+        }
+        RobotLog.ii(TAG, "SET REJECTED: X=%s Y=%s B=%s",
+                Arrays.toString(cal.forwardCounts), Arrays.toString(cal.strafeCounts),
+                Arrays.toString(cal.turnCounts));
+        cal = new Calibration();
+        zeroCounts();
+        notice = "Saved set rejected.";
     }
 
     @Override
@@ -175,7 +187,7 @@ public class PodCalibrationOpMode extends OpMode {
         }
 
         return new String[]{
-                measuring ? "MODE   >> MEASURING <<" : "MODE   READY",
+                measuring ? "MODE   >> MEASURING <<" : "MODE   READY  LB+RB reject",
                 (measuring ? "Locked D" : "D-pad  D") + field(String.format(Locale.ROOT, "%.0f", distance), 4)
                         + "in U/D  N " + turns + " L/R",
                 "Now   " + tickColumns(d, 0, 1, 2),
@@ -193,7 +205,7 @@ public class PodCalibrationOpMode extends OpMode {
                 podStatus,
                 notice,
                 next,
-                measuring ? "BACK cancel / A re-zero" : "Done? STOP, then post 'pull'.",
+                measuring ? "A cancel active measurement" : "Done? STOP, then post 'pull'.",
         };
     }
 
