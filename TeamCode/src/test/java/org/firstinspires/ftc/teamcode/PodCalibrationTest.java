@@ -38,10 +38,23 @@ class PodCalibrationTest {
     }
 
     @Test
+    void turnFirstStillGivesOffsetsOnceForwardAndStrafeAreDone() {
+        PodCalibrationOpMode.Calibration cal = new PodCalibrationOpMode.Calibration();
+        double theta = 2 * Math.PI;
+        cal.saveTurn(Math.round(2.724 * theta * 521), Math.round(-2.988 * theta * 521), Math.round(-7.185 * theta * 505), 1);
+        assertTrue(Double.isNaN(cal.strafePodX));
+        cal.saveForward(Math.round(-48 * 521.0), Math.round(-48 * 521.0), 0, 48);
+        cal.saveStrafe(0, 0, Math.round(48 * 505.0), 48);
+        assertEquals(2.724, cal.leftPodY, 0.01);
+        assertEquals(-2.988, cal.rightPodY, 0.01);
+        assertEquals(-7.185, cal.strafePodX, 0.01);
+    }
+
+    @Test
     void refusesStepsThatReadZeroOrComeOutOfOrder() {
         PodCalibrationOpMode.Calibration cal = new PodCalibrationOpMode.Calibration();
         assertTrue(cal.saveStrafe(100, 100, 0, 48).startsWith("STRAFE not saved"));
-        assertTrue(cal.saveTurn(1, 2, 3, 1).startsWith("TURN not saved"));
+        assertTrue(cal.saveTurn(0, 0, 0, 1).startsWith("TURN not saved"));
         assertTrue(cal.saveForward(0, 500, 0, 48).startsWith("FORWARD not saved"));
     }
 }

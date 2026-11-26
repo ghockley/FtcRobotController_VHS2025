@@ -147,7 +147,7 @@ public class PodCalibrationOpMode extends OpMode {
         telemetry.addLine("--- steps (gamepad 1) ---");
         telemetry.addLine("1 A, push fwd D in, X");
         telemetry.addLine("2 A, push LEFT D in, Y");
-        telemetry.addLine("3 A, spin N turns CCW, B");
+        telemetry.addLine("3 A, spin N turns CCW, B (any order)");
         telemetry.addLine("D-pad up/dn D, lt/rt N");
         telemetry.update();
     }
@@ -202,6 +202,7 @@ public class PodCalibrationOpMode extends OpMode {
             leftTicksPerInch = Math.abs(l) / inches;
             rightTicksPerInch = Math.abs(r) / inches;
             strafeCrossDuringForward = s / ((Math.abs(l) + Math.abs(r)) / 2.0);
+            computeOffsets();
             return String.format(Locale.ROOT, "FORWARD saved: L %d R %d ticks over %.0f in", l, r, inches);
         }
 
@@ -213,21 +214,34 @@ public class PodCalibrationOpMode extends OpMode {
             strafeDirection = Math.signum(s);
             strafeTicksPerInch = Math.abs(s) / inches;
             forwardCrossDuringStrafe = ((l + r) / 2.0) / Math.abs(s);
-            return String.format(Locale.ROOT, "STRAFE saved: S %d ticks over %.0f in", s, inches);
+            computeOffsets();
+            return String.format(Locale.ROOT, "STRAFE saved: S %d (L %d R %d) ticks over %.0f in", s, l, r, inches);
         }
 
+        /** Any order: the turn is kept and the offsets are worked out once forward and strafe exist too. */
         String saveTurn(long l, long r, long s, int turnCount) {
-            if (Double.isNaN(forwardTicksToInches()) || Double.isNaN(strafeTicksToInches())) {
-                return "TURN not saved: do FORWARD (X) and STRAFE (Y) first.";
+            if (l == 0 && r == 0 && s == 0) {
+                return "TURN not saved: no pod moved. Spin the robot, then press B.";
             }
             turnCounts = new long[]{l, r, s};
-            double theta = 2 * Math.PI * turnCount; // counterclockwise is positive
-            // A counterclockwise turn moves a forward pod at y by -y*theta and the strafe pod at x by x*theta.
-            leftPodY = -(l * leftDirection) * forwardTicksToInches() / theta;
-            rightPodY = -(r * rightDirection) * forwardTicksToInches() / theta;
-            strafePodX = (s * strafeDirection) * strafeTicksToInches() / theta;
-            return String.format(Locale.ROOT, "TURN saved: L %d R %d S %d ticks over %d turn%s", l, r, s,
-                    turnCount, turnCount == 1 ? "" : "s");
+            turnsSaved = turnCount;
+            computeOffsets();
+            return String.format(Locale.ROOT, "TURN saved: L %d R %d S %d ticks over %d turn%s%s", l, r, s,
+                    turnCount, turnCount == 1 ? "" : "s",
+                    Double.isNaN(strafePodX) ? " (offsets after X and Y)" : "");
+        }
+
+        int turnsSaved;
+
+        /** A counterclockwise turn moves a forward pod at y by -y*theta and the strafe pod at x by x*theta. */
+        void computeOffsets() {
+            if (turnCounts == null || Double.isNaN(forwardTicksToInches()) || Double.isNaN(strafeTicksToInches())) {
+                return;
+            }
+            double theta = 2 * Math.PI * turnsSaved; // counterclockwise is positive
+            leftPodY = -(turnCounts[0] * leftDirection) * forwardTicksToInches() / theta;
+            rightPodY = -(turnCounts[1] * rightDirection) * forwardTicksToInches() / theta;
+            strafePodX = (turnCounts[2] * strafeDirection) * strafeTicksToInches() / theta;
         }
 
         double forwardTicksToInches() {
