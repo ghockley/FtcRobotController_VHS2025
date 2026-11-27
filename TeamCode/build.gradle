@@ -120,6 +120,7 @@ abstract class GenerateAutoTuneIndex extends DefaultTask {
         }
         def additions = """
     <link rel="stylesheet" href="/assets/team3861-autotune.css">
+    <script src="/assets/team3861-autotune-log.js" data-version="${revision.get()}"></script>
     <script defer src="/assets/team3861-autotune.js" data-version="${revision.get()}"></script>
 """
         def output = outputDirectory.file('pedro/index.html').get().asFile

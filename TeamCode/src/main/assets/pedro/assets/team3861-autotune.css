@@ -25,3 +25,40 @@
     outline: 2px solid currentColor;
     outline-offset: 2px;
 }
+
+.team-autotune-log {
+    position: fixed;
+    right: max(0.75rem, env(safe-area-inset-right));
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    z-index: 16;
+    border: 1px solid #565d6e;
+    border-radius: 0.5rem;
+    background: #171b24;
+    color: #f4f5f9;
+    font: 0.8rem/1.5 system-ui, sans-serif;
+}
+
+.team-autotune-log[open] {
+    width: min(25rem, calc(100vw - 1.5rem));
+}
+
+.team-autotune-log summary {
+    padding: 0.45rem 0.65rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.team-autotune-log ol {
+    max-height: min(14rem, 40vh);
+    overflow-y: auto;
+    border-top: 1px solid #565d6e;
+    margin: 0;
+    padding: 0.5rem 0.65rem;
+    list-style: none;
+    overflow-wrap: anywhere;
+    font: 0.76rem/1.5 ui-monospace, monospace;
+}
+
+.team-autotune-log-error {
+    color: #ffb1a9;
+}
