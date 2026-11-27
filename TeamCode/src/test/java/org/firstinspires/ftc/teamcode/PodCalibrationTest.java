@@ -86,6 +86,20 @@ class PodCalibrationTest {
         }
     }
 
+    @Test
+    void completeRecordUsesLatestStepCountsAndEachStepsOwnDistance() {
+        PodCalibrationOpMode.Calibration cal = new PodCalibrationOpMode.Calibration();
+        cal.saveForward(-25000, -24900, 12, 48);
+        cal.saveForward(-21900, -21800, 21, 42);
+        cal.saveTurn(10361, -7663, -23595, 2);
+        assertFalse(cal.isComplete());
+
+        cal.saveStrafe(278, 100, 24399, 48);
+        assertTrue(cal.isComplete());
+        assertEquals("X=[-21900, -21800, 21] X_in=42 Y=[278, 100, 24399] Y_in=48 B=[10361, -7663, -23595] N=2",
+                cal.countRecord());
+    }
+
     private static String[] rows(PodCalibrationOpMode.Calibration cal, long[] ticks,
                                  boolean measuring, String notice) {
         return PodCalibrationOpMode.screenRows(cal, ticks, 48, 1, measuring, "Pods L:OK R:OK S:OK", notice);

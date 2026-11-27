@@ -15,6 +15,7 @@ import org.firstinspires.ftc.teamcode.utils.DButton;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Three-pod odometry calibration on the Driver Hub, without the Pedro AutoTune web page.
@@ -24,12 +25,13 @@ import java.util.Locale;
  *   X ............ save FORWARD: push the robot straight forward exactly D inches first
  *   Y ............ save STRAFE: push the robot to its left exactly D inches first
  *   B ............ save TURN: rotate the robot N full turns counterclockwise in place first
- *   LB + RB ...... reject the saved measurement set while idle
+ *   R3 ........... save the complete X/Y/B set and open the next set
+ *   LB + RB ...... reject the current set while idle
  *   D-pad up/down  D +/- 6 inches (default 48)      D-pad left/right  N -/+ 1 turn (default 1)
  *
  * Counts are raw encoder ticks, the same thing Pedro's localizer reads before its direction
  * multiplier, so the directions and numbers shown can be copied into pedro/Constants.java.
- * Every saved step is also written to the robot log under the tag "PodCal".
+ * Every saved step and every completed set is written to the robot log under the tag "PodCal".
  */
 @TeleOp(name = "Pod Calibration (no web page)", group = "Diagnostics")
 public class PodCalibrationOpMode extends OpMode {
@@ -51,6 +53,7 @@ public class PodCalibrationOpMode extends OpMode {
     private final DButton forwardButton = new DButton();
     private final DButton strafeButton = new DButton();
     private final DButton turnButton = new DButton();
+    private final DButton saveSetButton = new DButton();
     private final DButton rejectButton = new DButton();
     private final DButton distanceUp = new DButton();
     private final DButton distanceDown = new DButton();
@@ -59,6 +62,8 @@ public class PodCalibrationOpMode extends OpMode {
 
     private double distance = 48.0;
     private int turns = 1;
+    private final String sessionId = UUID.randomUUID().toString();
+    private int setNumber = 1;
     private Calibration cal = new Calibration();
     private boolean measuring;
     private String notice = "Press START to begin.";
@@ -97,6 +102,7 @@ public class PodCalibrationOpMode extends OpMode {
         forwardButton.update(g.x);
         strafeButton.update(g.y);
         turnButton.update(g.b);
+        saveSetButton.update(g.right_stick_button);
         rejectButton.update(g.left_bumper && g.right_bumper);
         distanceUp.update(g.dpad_up);
         distanceDown.update(g.dpad_down);
@@ -114,6 +120,8 @@ public class PodCalibrationOpMode extends OpMode {
             zeroCounts();
             measuring = !measuring;
             notice = measuring ? "Counts zeroed." : "Canceled. Saved steps kept.";
+        } else if (!measuring && saveSetButton.pressed()) {
+            saveCompleteSet();
         } else if (!measuring && rejectButton.pressed()) {
             rejectSavedSet();
         } else if (forwardButton.pressed() || strafeButton.pressed() || turnButton.pressed()) {
@@ -140,17 +148,31 @@ public class PodCalibrationOpMode extends OpMode {
         showScreen();
     }
 
+    private void saveCompleteSet() {
+        if (!cal.isComplete()) {
+            notice = "Need X, Y and B to save.";
+            return;
+        }
+        RobotLog.ii(TAG, "SET SAVED: session=%s set=%d %s | %s", sessionId, setNumber,
+                cal.countRecord(), cal.summary().replace('\n', ' '));
+        notice = "Set " + setNumber + " saved.";
+        setNumber++;
+        clearCurrentSet();
+    }
+
     private void rejectSavedSet() {
         if (cal.forwardCounts == null && cal.strafeCounts == null && cal.turnCounts == null) {
             notice = "No saved measurements.";
             return;
         }
-        RobotLog.ii(TAG, "SET REJECTED: X=%s Y=%s B=%s",
-                Arrays.toString(cal.forwardCounts), Arrays.toString(cal.strafeCounts),
-                Arrays.toString(cal.turnCounts));
+        RobotLog.ii(TAG, "SET REJECTED: session=%s set=%d %s", sessionId, setNumber, cal.countRecord());
+        clearCurrentSet();
+        notice = "Current set rejected.";
+    }
+
+    private void clearCurrentSet() {
         cal = new Calibration();
         zeroCounts();
-        notice = "Saved set rejected.";
     }
 
     @Override
@@ -161,7 +183,7 @@ public class PodCalibrationOpMode extends OpMode {
     private void showScreen() {
         String podStatus = String.format(Locale.ROOT, "Pods   L:%s R:%s S:%s",
                 left == null ? "--" : "OK", right == null ? "--" : "OK", strafe == null ? "--" : "OK");
-        String[] rows = screenRows(cal, counts(), distance, turns, measuring, podStatus, notice);
+        String[] rows = screenRows(cal, counts(), distance, turns, setNumber, measuring, podStatus, notice);
         for (int i = 0; i < rows.length; i++) {
             telemetry.addLine(displayRow(rows[i], i == 0 && measuring));
         }
@@ -169,25 +191,33 @@ public class PodCalibrationOpMode extends OpMode {
     }
 
     // Every state uses the same rows. Empty measurements occupy the numeric columns from INIT.
-    static String[] screenRows(Calibration cal, long[] d, double distance, int turns, boolean measuring,
-                               String podStatus, String notice) {
+    static String[] screenRows(Calibration cal, long[] d, double distance, int turns, int setNumber,
+                               boolean measuring, String podStatus, String notice) {
         boolean forwardSaved = cal.forwardCounts != null;
         boolean strafeSaved = cal.strafeCounts != null;
-        boolean offsetsReady = !Double.isNaN(cal.strafePodX);
+        boolean complete = cal.isComplete();
         String imbalance = forwardSaved ? String.format(Locale.ROOT, "%+.1f%%",
                 100 * (cal.leftTicksPerInch - cal.rightTicksPerInch)
                         / ((cal.leftTicksPerInch + cal.rightTicksPerInch) / 2)) : "--";
         String next;
         if (measuring) {
             next = "X fwd / Y left / B CCW";
-        } else if (offsetsReady) {
-            next = "All three steps saved.";
+        } else if (complete) {
+            next = "R3 save set / A redo a step";
         } else {
             next = "A start / X fwd / Y left / B CCW";
         }
 
+        String finish = "Done? STOP, then post 'pull'.";
+        if (measuring) {
+            finish = "A cancel active measurement";
+        } else if (complete) {
+            finish = "R3 = right-stick click";
+        }
+
         return new String[]{
-                measuring ? "MODE   >> MEASURING <<" : "MODE   READY  LB+RB reject",
+                "SET " + field(Integer.toString(setNumber), 3)
+                        + (measuring ? "  >> MEASURING <<" : "  READY  LB+RB reject"),
                 (measuring ? "Locked D" : "D-pad  D") + field(String.format(Locale.ROOT, "%.0f", distance), 4)
                         + "in U/D  N " + turns + " L/R",
                 "Now   " + tickColumns(d, 0, 1, 2),
@@ -205,7 +235,7 @@ public class PodCalibrationOpMode extends OpMode {
                 podStatus,
                 notice,
                 next,
-                measuring ? "A cancel active measurement" : "Done? STOP, then post 'pull'.",
+                finish,
         };
     }
 
@@ -287,6 +317,9 @@ public class PodCalibrationOpMode extends OpMode {
         long[] forwardCounts;
         long[] strafeCounts;
         long[] turnCounts;
+        double forwardInchesSaved = Double.NaN;
+        double strafeInchesSaved = Double.NaN;
+        int turnsSaved;
         // Turn step
         double leftPodY = Double.NaN;
         double rightPodY = Double.NaN;
@@ -298,6 +331,7 @@ public class PodCalibrationOpMode extends OpMode {
                         "FORWARD not saved: a pod read 0 (L " + l + ", R " + r + "). Check that pod.");
             }
             forwardCounts = new long[]{l, r, s};
+            forwardInchesSaved = inches;
             leftDirection = Math.signum(l);
             rightDirection = Math.signum(r);
             leftTicksPerInch = Math.abs(l) / inches;
@@ -314,6 +348,7 @@ public class PodCalibrationOpMode extends OpMode {
                         "STRAFE not saved: strafe pod read 0. Check the pod and its cable.");
             }
             strafeCounts = new long[]{l, r, s};
+            strafeInchesSaved = inches;
             strafeDirection = Math.signum(s);
             strafeTicksPerInch = Math.abs(s) / inches;
             forwardCrossDuringStrafe = ((l + r) / 2.0) / Math.abs(s);
@@ -337,7 +372,15 @@ public class PodCalibrationOpMode extends OpMode {
                             turnCount, turnCount == 1 ? "" : "s", waitingForPushes ? " (offsets after X and Y)" : ""));
         }
 
-        int turnsSaved;
+        boolean isComplete() {
+            return forwardCounts != null && strafeCounts != null && turnCounts != null;
+        }
+
+        String countRecord() {
+            return String.format(Locale.ROOT, "X=%s X_in=%.0f Y=%s Y_in=%.0f B=%s N=%d",
+                    Arrays.toString(forwardCounts), forwardInchesSaved,
+                    Arrays.toString(strafeCounts), strafeInchesSaved, Arrays.toString(turnCounts), turnsSaved);
+        }
 
         /** A counterclockwise turn moves a forward pod at y by -y*theta and the strafe pod at x by x*theta. */
         void computeOffsets() {
