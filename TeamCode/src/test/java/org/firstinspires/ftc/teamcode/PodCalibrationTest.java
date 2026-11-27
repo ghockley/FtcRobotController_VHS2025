@@ -75,8 +75,8 @@ class PodCalibrationTest {
         cal.saveStrafe(278, 100, 24399, 48);
         cal.saveTurn(10361, -7663, -23595, 1);
         String[] complete = rows(cal, new long[3], false, "Turn saved.");
-        assertTrue(complete[13].contains("All three steps saved"));
-        assertTrue(complete[14].contains("STOP, then post 'pull'"));
+        assertTrue(complete[13].contains("R3 save set"));
+        assertTrue(complete[14].contains("right-stick click"));
 
         assertEquals(ready.length, active.length);
         assertEquals(ready.length, complete.length);
@@ -102,7 +102,7 @@ class PodCalibrationTest {
 
     private static String[] rows(PodCalibrationOpMode.Calibration cal, long[] ticks,
                                  boolean measuring, String notice) {
-        return PodCalibrationOpMode.screenRows(cal, ticks, 48, 1, measuring, "Pods L:OK R:OK S:OK", notice);
+        return PodCalibrationOpMode.screenRows(cal, ticks, 48, 1, 12, measuring, "Pods L:OK R:OK S:OK", notice);
     }
 
     private static int displayWidth(String row, boolean highlighted) {
