@@ -12,11 +12,14 @@ import com.pedropathing.tuning.autotune.TuningOpMode;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import java.util.List;
 
 public class ThreeWheelTuner extends Procedure {
+    static final String DIAGNOSTIC_TAG = "PedroCal";
 
     private static String leftEncoderName = RobotConstants.EncoderWheel.LEFT;
     private static String rightEncoderName = RobotConstants.EncoderWheel.RIGHT;
@@ -56,7 +59,7 @@ public class ThreeWheelTuner extends Procedure {
         Inputs.Field<Double> distance = resolution.d("Distance").withDefault(48.0);
         awaitInputs(resolution);
         if (!(distance.get() > 0.0)) {
-            abort("Enter a positive distance in inches.");
+            abortWithLog("Enter a positive distance in inches.");
             return;
         }
 
@@ -90,7 +93,7 @@ public class ThreeWheelTuner extends Procedure {
             resolutionProblem = ThreeWheelChecks.tpiFlaw(leftEncoderName, rightEncoderName, strafeEncoderName, left, right, strafe);
         }
         if (resolutionProblem != null) {
-            abort(resolutionProblem);
+            abortWithLog(resolutionProblem);
             return;
         }
 
@@ -105,20 +108,20 @@ public class ThreeWheelTuner extends Procedure {
         List<Double> leftOffsets = runOpMode(new ThreeWheelOffsets(
                 true, forward, lateral, left.direction, right.direction, strafe.direction));
         if (leftOffsets == null) {
-            abort("Left stage ended without parallel pod travel. Rotate 180 degrees CCW, then press Stop.");
+            abortWithLog("Left stage ended without parallel pod travel. Rotate 180 degrees CCW, then press Stop.");
             return;
         }
         List<Double> rightOffsets = runOpMode(new ThreeWheelOffsets(
                 false, forward, lateral, left.direction, right.direction, strafe.direction));
 
         if (rightOffsets == null) {
-            abort("Right stage ended without parallel pod travel. Rotate 180 degrees CCW, then press Stop.");
+            abortWithLog("Right stage ended without parallel pod travel. Rotate 180 degrees CCW, then press Stop.");
             return;
         }
 
         String offsetProblem = ThreeWheelChecks.offsetStageFlaw(leftOffsets, rightOffsets);
         if (offsetProblem != null) {
-            abort(offsetProblem);
+            abortWithLog(offsetProblem);
             return;
         }
 
@@ -130,13 +133,13 @@ public class ThreeWheelTuner extends Procedure {
 
         Double turn = runOpMode(new ThreeWheelTurn(config));
         if (turn == null) {
-            abort("Turn stage ended without positive rotation. Rotate 360 degrees CCW, then press Stop.");
+            abortWithLog("Turn stage ended without positive rotation. Rotate 360 degrees CCW, then press Stop.");
             return;
         }
 
         String turnProblem = ThreeWheelChecks.turnFlaw(turn, forward);
         if (turnProblem != null) {
-            abort(turnProblem);
+            abortWithLog(turnProblem);
             return;
         }
 
@@ -145,7 +148,7 @@ public class ThreeWheelTuner extends Procedure {
         String geometryProblem = ThreeWheelChecks.geometryFlaw(strafeX, leftOffsets.get(0), rightOffsets.get(0),
                 podSeparation.get(), strafePodDistance.get());
         if (geometryProblem != null) {
-            abort(geometryProblem);
+            abortWithLog(geometryProblem);
             return;
         }
 
@@ -186,10 +189,15 @@ public class ThreeWheelTuner extends Procedure {
                         "});");
     }
 
+    private void abortWithLog(String reason) throws InterruptedException {
+        RobotLog.ww(DIAGNOSTIC_TAG, "ABORT %s", reason);
+        abort(reason);
+    }
+
     private ResolutionMeasurement measure(String pod, double distance) throws InterruptedException {
         ResolutionMeasurement measured = runOpMode(new ThreeWheelResolution(pod, distance));
         if (measured == null) {
-            abort(pod + " stage ended without a nonzero measurement. Check the displayed ticks, complete the push, then press Stop.");
+            abortWithLog(pod + " stage ended without a nonzero measurement. Check the displayed ticks, complete the push, then press Stop.");
             return null;
         }
         return measured;
@@ -234,9 +242,11 @@ public class ThreeWheelTuner extends Procedure {
 }
 
 class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
+    private static final long DISPLAY_INTERVAL_NS = 250_000_000L;
+    private static final long LOG_INTERVAL_NS = 1_000_000_000L;
 
-    String pod;
-    double distance;
+    private final String pod;
+    private final double distance;
 
     ThreeWheelResolution(String pod, double distance) {
         super(pod + " Encoder Resolution and Direction",
@@ -248,30 +258,114 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
 
     @Override
     protected ResolutionMeasurement runTuningOpMode() {
+        try {
+            return measureResolution();
+        } catch (RuntimeException e) {
+            RobotLog.ee(ThreeWheelTuner.DIAGNOSTIC_TAG, "%s EXCEPTION %s", pod, e.toString());
+            throw e;
+        }
+    }
+
+    private ResolutionMeasurement measureResolution() {
         ThreeWheelConfig config = ThreeWheelTuner.config(!pod.equals("Right"), 1.0, 1.0,
                 Encoder.FORWARD, Encoder.FORWARD, Encoder.FORWARD);
+        String leftName = config.leftEncoderName.get();
+        String rightName = config.rightEncoderName.get();
+        String strafeName = config.strafeEncoderName.get();
+        RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG, "%s INIT distance=%.2f in L=%s R=%s S=%s",
+                pod, distance, leftName, rightName, strafeName);
+
         ThreeWheelLocalizer localizer = ThreeWheelTuner.localizer(hardwareMap, config);
         localizer.setPose(new Pose(0, 0));
-        Pose position = null;
+        DcMotorEx left = hardwareMap.get(DcMotorEx.class, leftName);
+        DcMotorEx right = hardwareMap.get(DcMotorEx.class, rightName);
+        DcMotorEx strafe = hardwareMap.get(DcMotorEx.class, strafeName);
+        RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG, "%s PORTS L=%s R=%s S=%s",
+                pod, left.getConnectionInfo(), right.getConnectionInfo(), strafe.getConnectionInfo());
 
+        long[] initialTicks = rawTicks(left, right, strafe);
+        showSamples("Press START", new long[3], null, 0);
         waitForStart();
+        if (isStopRequested()) {
+            RobotLog.ww(ThreeWheelTuner.DIAGNOSTIC_TAG, "%s NO_SAMPLE stopped before sampling began", pod);
+            return null;
+        }
+
+        long[] startTicks = rawTicks(left, right, strafe);
+        RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG, "%s START raw=L%d R%d S%d sinceInit=L%+d R%+d S%+d",
+                pod, startTicks[0], startTicks[1], startTicks[2],
+                startTicks[0] - initialTicks[0], startTicks[1] - initialTicks[1], startTicks[2] - initialTicks[2]);
+
+        Pose position = null;
+        int samples = 0;
+        long[] liveDelta = new long[3];
+        long startedAt = System.nanoTime();
+        long nextDisplay = startedAt;
+        long nextLog = startedAt;
         while (!isStopRequested()) {
             localizer.update();
             position = localizer.pose();
+            samples++;
+
+            // Use a low rate for independent hardware reads so the original localizer remains in control.
+            long now = System.nanoTime();
+            if (now - nextDisplay >= 0) {
+                liveDelta = deltaFrom(rawTicks(left, right, strafe), startTicks);
+                showSamples(pod.equals("Strafe") ? "Push left, then STOP" : "Push forward, then STOP",
+                        liveDelta, position, samples);
+                nextDisplay = now + DISPLAY_INTERVAL_NS;
+            }
+            if (now - nextLog >= 0) {
+                RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG,
+                        "%s SAMPLE n=%d rawDelta=L%+d R%+d S%+d pedroX=%+.2f pedroY=%+.2f",
+                        pod, samples, liveDelta[0], liveDelta[1], liveDelta[2], position.x(), position.y());
+                nextLog = now + LOG_INTERVAL_NS;
+            }
         }
 
+        long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L;
         if (position == null) {
+            RobotLog.ww(ThreeWheelTuner.DIAGNOSTIC_TAG, "%s NO_SAMPLE after START elapsedMs=%d", pod, elapsedMs);
             return null;
         }
+
         double primary = pod.equals("Strafe") ? position.y() : position.x();
         double cross = pod.equals("Strafe") ? position.x() : position.y();
+        RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG,
+                "%s END n=%d ms=%d lastRawDelta=L%+d R%+d S%+d primary=%+.2f cross=%+.2f result=%s",
+                pod, samples, elapsedMs, liveDelta[0], liveDelta[1], liveDelta[2], primary, cross,
+                primary == 0.0 ? "ZERO_NET" : "MEASURED");
         if (primary == 0.0) {
             return null;
         }
         return new ResolutionMeasurement(Math.abs(primary / distance),
                 primary < 0 ? Encoder.REVERSE : Encoder.FORWARD, primary, cross);
     }
+
+    private void showSamples(String state, long[] rawDelta, Pose position, int samples) {
+        telemetry.addData("Stage", "%s %.0f in", pod, distance);
+        telemetry.addData("Action", state);
+        telemetry.addData("Raw ticks", "L%+7d R%+7d S%+7d", rawDelta[0], rawDelta[1], rawDelta[2]);
+        telemetry.addData("Pedro ticks", "X%+9.1f Y%+9.1f",
+                position == null ? 0.0 : position.x(), position == null ? 0.0 : position.y());
+        telemetry.addData("Samples", samples);
+        telemetry.update();
+    }
+
+    private static long[] rawTicks(DcMotorEx left, DcMotorEx right, DcMotorEx strafe) {
+        return new long[]{rawPosition(left), rawPosition(right), rawPosition(strafe)};
+    }
+
+    private static long rawPosition(DcMotorEx motor) {
+        long position = motor.getCurrentPosition();
+        return motor.getDirection() == DcMotorSimple.Direction.REVERSE ? -position : position;
+    }
+
+    private static long[] deltaFrom(long[] now, long[] start) {
+        return new long[]{now[0] - start[0], now[1] - start[1], now[2] - start[2]};
+    }
 }
+
 
 class ThreeWheelOffsets extends TuningOpMode<List<Double>> {
 
