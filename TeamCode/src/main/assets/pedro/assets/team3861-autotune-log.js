@@ -119,6 +119,10 @@
                     record("Tuning message is missing its type", true);
                     return;
                 }
+                if (message.type === "confirm" && message.title?.startsWith("Review: ")) {
+                    record(message.title + "\n" + message.message);
+                    return;
+                }
                 const stage = message.inputs?.name ?? message.title ?? message.name;
                 record("Received " + message.type + (stage ? ": " + stage : ""));
             });
