@@ -197,7 +197,7 @@ public class ThreeWheelTuner extends Procedure {
     private ResolutionMeasurement measure(String pod, double distance) throws InterruptedException {
         ResolutionMeasurement measured = runOpMode(new ThreeWheelResolution(pod, distance));
         if (measured == null) {
-            abortWithLog(pod + " stage ended without a nonzero measurement. Check the displayed ticks, complete the push, then press Stop.");
+            abortWithLog(pod + " stage ended without a nonzero measurement. Raw ticks are on the Driver Hub under Pedro Tuning. Stop moving before pressing Stop.");
             return null;
         }
         return measured;
@@ -297,6 +297,7 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
                 startTicks[0] - initialTicks[0], startTicks[1] - initialTicks[1], startTicks[2] - initialTicks[2]);
 
         Pose position = null;
+        Pose lastDisplayedPosition = new Pose(0, 0);
         int samples = 0;
         long[] liveDelta = new long[3];
         long startedAt = System.nanoTime();
@@ -304,6 +305,9 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
         long nextLog = startedAt;
         while (!isStopRequested()) {
             localizer.update();
+            if (isStopRequested()) {
+                break;
+            }
             position = localizer.pose();
             samples++;
 
@@ -311,6 +315,7 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
             long now = System.nanoTime();
             if (now - nextDisplay >= 0) {
                 liveDelta = deltaFrom(rawTicks(left, right, strafe), startTicks);
+                lastDisplayedPosition = position;
                 showSamples(pod.equals("Strafe") ? "Push left, then STOP" : "Push forward, then STOP",
                         liveDelta, position, samples);
                 nextDisplay = now + DISPLAY_INTERVAL_NS;
@@ -329,17 +334,26 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
             return null;
         }
 
-        double primary = pod.equals("Strafe") ? position.y() : position.x();
-        double cross = pod.equals("Strafe") ? position.x() : position.y();
+        boolean isStrafe = pod.equals("Strafe");
+        double primary = isStrafe ? position.y() : position.x();
+        double cross = isStrafe ? position.x() : position.y();
+        double livePrimary = isStrafe ? lastDisplayedPosition.y() : lastDisplayedPosition.x();
+        double liveCross = isStrafe ? lastDisplayedPosition.x() : lastDisplayedPosition.y();
+        int primaryEncoder = isStrafe ? 2 : pod.equals("Right") ? 1 : 0;
+        ResolutionMeasurement measured = ThreeWheelChecks.resolutionAtStop(
+                distance, primary, cross, livePrimary, liveCross, liveDelta[primaryEncoder]);
+        if (measured != null && primary == 0.0) {
+            RobotLog.ww(ThreeWheelTuner.DIAGNOSTIC_TAG,
+                    "%s STOP_SAMPLE_RESET preserving live primary=%+.2f raw=%+d",
+                    pod, measured.primaryTicks, liveDelta[primaryEncoder]);
+        }
         RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG,
                 "%s END n=%d ms=%d lastRawDelta=L%+d R%+d S%+d primary=%+.2f cross=%+.2f result=%s",
-                pod, samples, elapsedMs, liveDelta[0], liveDelta[1], liveDelta[2], primary, cross,
-                primary == 0.0 ? "ZERO_NET" : "MEASURED");
-        if (primary == 0.0) {
-            return null;
-        }
-        return new ResolutionMeasurement(Math.abs(primary / distance),
-                primary < 0 ? Encoder.REVERSE : Encoder.FORWARD, primary, cross);
+                pod, samples, elapsedMs, liveDelta[0], liveDelta[1], liveDelta[2],
+                measured == null ? primary : measured.primaryTicks,
+                measured == null ? cross : measured.crossTicks,
+                measured == null ? "ZERO_NET" : "MEASURED");
+        return measured;
     }
 
     private void showSamples(String state, long[] rawDelta, Pose position, int samples) {

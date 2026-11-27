@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro.procedures;
 
+import com.pedropathing.revhub.localizers.Encoder;
+
 import java.util.List;
 
 /**
@@ -29,6 +31,25 @@ final class ThreeWheelChecks {
 
     private ThreeWheelChecks() {
     }
+
+    /**
+     * STOP can erase a final Pedro sample while the most recent displayed pose and raw encoder
+     * still agree. Keep that confirmed sample only for a zero at shutdown.
+     */
+    static ResolutionMeasurement resolutionAtStop(double distance, double primary, double cross,
+                                                  double livePrimary, double liveCross, long liveRawPrimary) {
+        if (primary == 0.0 && Math.abs(livePrimary) >= MIN_ENCODER_TICKS
+                && Math.abs(livePrimary - liveRawPrimary) <= MIN_ENCODER_TICKS) {
+            primary = livePrimary;
+            cross = liveCross;
+        }
+        if (primary == 0.0) {
+            return null;
+        }
+        return new ResolutionMeasurement(Math.abs(primary / distance),
+                primary < 0 ? Encoder.REVERSE : Encoder.FORWARD, primary, cross);
+    }
+
 
     /** Detects pushing in the wrong direction, a mis-mounted pod, or a dead encoder. */
     static String resolutionFlaw(String pod, String encoderName, ResolutionMeasurement measured, double distance) {
