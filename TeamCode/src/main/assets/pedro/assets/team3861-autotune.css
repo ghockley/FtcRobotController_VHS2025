@@ -1,0 +1,27 @@
+.team-autotune-version {
+    position: fixed;
+    left: max(0.75rem, env(safe-area-inset-left));
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    z-index: 10;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.35rem;
+    background: #171b24;
+    color: #fff;
+    font: 0.75rem/1.3 system-ui, sans-serif;
+    pointer-events: none;
+}
+
+.team-autotune-preset {
+    align-self: flex-start;
+    flex-shrink: 0;
+    border: 1px solid currentColor;
+    border-radius: 0.6rem;
+    padding: 0.5rem 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.team-autotune-preset:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
