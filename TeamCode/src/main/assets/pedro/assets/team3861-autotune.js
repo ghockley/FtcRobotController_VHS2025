@@ -406,7 +406,7 @@
         } else if (page.phase === "prepare") {
             control.append(element("h2", "", "Prepare " + title.toLowerCase()));
             const instruction = pushes.includes(page.step) ? "Push distance " + page.capture.distance + " in"
-                : page.step === "TURN" ? "Rotate 360° counterclockwise" : "Rotate 180° counterclockwise around the selected pod";
+                : page.step === "TURN" ? "Rotate 360° counterclockwise" : "Rotate exactly 180° counterclockwise about the robot's center (not about the pod). Keep the center on the same spot the whole turn.";
             control.append(element("p", "", instruction));
             showStatus(control, page.instruction);
             actions.append(button("Prepare measurement", () => submit("start", { Direction: direction }), true));
