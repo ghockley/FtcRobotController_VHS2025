@@ -17,7 +17,7 @@
 
     const rows = [
         ["Calibrate", { SETUP: "Setup", FORWARD: "Forward", STRAFE: "Strafe", TURN: "Turn", RESULTS: "Results" }],
-        ["Refine", { LOOP1: "Loop 1: fwd · 180", LOOP3: "Loop 3: fwd · 90 · strafe", SCALE: "Scale: marks", REFINED: "Refined" }],
+        ["Refine", { LOOP3: "Loop 3: fwd · 90 · strafe", SCALE: "Scale: marks", REFINED: "Refined" }],
     ];
     const labels = Object.assign({}, rows[0][1], rows[1][1]);
     let page, request, socket, sending = false, direction = "normal", autoStart = false;
@@ -135,9 +135,9 @@
     function cards() {
         const s = page.set || {};
         const done = { SETUP: !!page.set };
-        for (const k of ["FORWARD", "STRAFE", "TURN", "LOOP1", "LOOP3", "SCALE"]) done[k] = !!s[k];
+        for (const k of ["FORWARD", "STRAFE", "TURN", "LOOP3", "SCALE"]) done[k] = !!s[k];
         const needs = { STRAFE: done.FORWARD ? "" : "Needs Forward", TURN: done.FORWARD && done.STRAFE ? "" : "Needs Forward and Strafe",
-            RESULTS: done.TURN ? "" : "Needs all three", REFINED: done.LOOP1 || done.LOOP3 || done.SCALE ? "" : "Needs a loop or Scale" };
+            RESULTS: done.TURN ? "" : "Needs all three", REFINED: done.TURN || done.LOOP3 || done.SCALE ? "" : "Needs Turn, Loop 3 or Scale" };
         const box = el("div", "tw3-rows");
         for (const [rowName, items] of rows) {
             const row = el("div", "tw3-row");
