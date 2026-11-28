@@ -221,3 +221,4 @@
     .three-wheel-work { grid-template-columns: minmax(0, 1fr); }
     .three-wheel-variables { grid-column: auto; }
 }
+.tw3-turn-note { grid-area: 3 / 2; color: #495976; }

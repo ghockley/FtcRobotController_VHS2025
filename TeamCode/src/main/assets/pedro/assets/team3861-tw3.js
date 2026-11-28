@@ -141,16 +141,27 @@
         return nav;
     }
 
-    function picker() {
+    // The robot drawing with direction arrows (user: the start of planned extensions). All three pods are drawn;
+    // the arrows pick which way "out" is for Forward (up/down) and Strafe (left/right).
+    function diagram(withPicker) {
         const side = page.step === "STRAFE";
-        const box = el("div", "tw3-picker");
-        box.append(el("span", "", "Out is:"));
-        for (const [value, name] of [["normal", side ? "← Left" : "↑ Forward"], ["reverse", side ? "Right →" : "↓ Backward"]]) {
-            const b = button(name, () => { direction = value; render(); }, value === direction);
-            b.setAttribute("aria-pressed", String(value === direction));
-            box.append(b);
+        const d = el("div", "three-wheel-diagram");
+        d.dataset.axis = side ? "strafe" : "forward";
+        const body = el("div", "three-wheel-robot", page.step === "TURN" ? "⟲" : "Robot");
+        for (const c of ["fl", "fr", "rl", "rr"]) body.append(el("span", "three-wheel-tire tire-" + c));
+        for (const pod of ["left", "right", "center"]) body.append(el("span", "three-wheel-pod pod-" + pod));
+        d.append(body);
+        if (withPicker) {
+            const names = side ? ["← Left", "Right →"] : ["↑ Forward", "↓ Backward"];
+            for (const [i, value] of ["normal", "reverse"].entries()) {
+                const b = button(names[i], () => { direction = value; render(); }, value === direction);
+                b.classList.add("three-wheel-direction", "direction-" + value);
+                b.setAttribute("aria-pressed", String(value === direction));
+                d.append(b);
+            }
         }
-        return box;
+        if (page.step === "TURN") d.append(el("small", "tw3-turn-note", (page.set?.turns ?? 3) + " turns counterclockwise"));
+        return d;
     }
 
     function work() {
@@ -171,7 +182,6 @@
                 actions.append(button("Start", () => { autoStart = true; submit("start"); }, true));
             } else {
                 box.append(el("p", "", `Pick which way "out" is. Press Start, move ${dist} in out and click Out, then move back to the start mark and click Back.`));
-                box.append(picker());
                 actions.append(button("Start", () => { autoStart = true; submit("start", { Direction: direction }); }, true));
             }
             actions.append(button("Choose another step", () => submit("back", { Direction: direction })));
@@ -254,7 +264,9 @@
         deck.append(header, cards());
         const native = page.phase === "setup" || page.phase === "complete";
         root.classList.toggle("three-wheel-native-hidden", !native);
-        deck.append(work(), logBox());
+        const w = el("div", "three-wheel-work");
+        w.append(work(), diagram(page.phase === "prepare" && page.step !== "TURN"));
+        deck.append(w, logBox());
         renderLive();
     }
 })();
