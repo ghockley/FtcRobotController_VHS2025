@@ -474,8 +474,7 @@
         if (Array.isArray(page.log)) robotLog = page.log;
         const box = element("section", "three-wheel-robot-log");
         box.append(element("h3", "", "Robot log"));
-        const body = element("pre", "", robotLog.length ? robotLog.join("
-") : "No measurements logged since the robot app started.");
+        const body = element("pre", "", robotLog.length ? robotLog.join(String.fromCharCode(10)) : "No measurements logged since the robot app started.");
         box.append(body);
         requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
         return box;
