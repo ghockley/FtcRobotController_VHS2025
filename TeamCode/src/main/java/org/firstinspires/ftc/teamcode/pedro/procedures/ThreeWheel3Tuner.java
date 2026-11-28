@@ -408,13 +408,21 @@ public final class ThreeWheel3Tuner extends Procedure {
                 set.podWheelMm, set.countsPerRev, set.specTicksPerInch(),
                 marksTpi == null ? "—" : String.format(Locale.ROOT, "%.1f", marksTpi),
                 spinTpi == null ? "—" : String.format(Locale.ROOT, "%.1f", spinTpi), 1 / cur.forwardInPerTick));
-        if (spinTpi != null && marksTpi != null) {
-            double d = ThreeWheel3Math.percent(spinTpi, marksTpi);
-            b.lines.add(String.format(Locale.ROOT, "  Turn check: spin + tape and the lines agree within %.2f%%%s", d,
-                    d > 0.5 ? " (over 0.5%: re-check the tape spacing, the line distance, or redo the turn)" : ""));
+        if (marksTpi != null) {
+            b.lines.add(String.format(Locale.ROOT, "  At %.1f ticks/in your pod wheels roll like %.2f mm wheels (spec %.0f mm)",
+                    marksTpi, set.countsPerRev / (Math.PI * marksTpi) * 25.4, set.podWheelMm));
         }
         double strafeTpi = s != null ? s.strafeTicksPerInch : 1 / cur.strafeInPerTick;
-        ThreeWheelRefine.Params p = new ThreeWheelRefine.Params(1 / tpi, 1 / strafeTpi, set.tapeLeftY, set.tapeRightY, set.tapeStrafeX);
+        // Heading = turn x (right - left ticks) / pod spacing. The spin with your tape spacing measures exactly that, so the
+        // turn value comes from the spin (it can differ from forward, as in TeleOp: forward 1/521, turn 1/503).
+        double turn = spinTpi != null ? 1 / spinTpi : marksTpi != null ? 1 / tpi : Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get();
+        b.lines.add(String.format(Locale.ROOT, "Turn value %.10f, from %s", turn,
+                spinTpi != null ? "your Turn spin with your tape spacing" : marksTpi != null ? "the lines (no Turn yet: = forward)" : "TeleOp"));
+        if (spinTpi != null && marksTpi != null) {
+            b.lines.add(String.format(Locale.ROOT, "  Turn vs forward: %.2f%% apart (heading and distance measured separately, like TeleOp's own numbers)",
+                    ThreeWheel3Math.percent(spinTpi, marksTpi)));
+        }
+        ThreeWheelRefine.Params p = new ThreeWheelRefine.Params(1 / tpi, 1 / strafeTpi, set.tapeLeftY, set.tapeRightY, set.tapeStrafeX, turn);
         boolean strafeFromLines = set.strafeLegs != null;
         b.lines.add(String.format(Locale.ROOT, "Strafe ticks/in %.1f, from %s", strafeTpi,
                 strafeFromLines ? "Strafe between your lines" : s != null ? "your strafe push" : "TeleOp"));
@@ -449,7 +457,7 @@ public final class ThreeWheel3Tuner extends Procedure {
                 "public static ThreeWheelConstants localizerConstants = new ThreeWheelConstants()\n" +
                 "        .forwardTicksToInches(" + ref.forwardInPerTick + ")\n" +
                 "        .strafeTicksToInches(" + ref.strafeInPerTick + ")\n" +
-                "        .turnTicksToInches(" + ref.forwardInPerTick + ")\n" +
+                "        .turnTicksToInches(" + ref.turnRadPerTick + ")\n" +
                 "        .leftPodY(" + r4(ref.leftPodY) + ")\n" +
                 "        .rightPodY(" + r4(ref.rightPodY) + ")\n" +
                 "        .strafePodX(" + r4(ref.strafePodX) + ")\n" +
@@ -463,7 +471,7 @@ public final class ThreeWheel3Tuner extends Procedure {
                 "c.leftEncoderName.set(\"" + set.leftName + "\");\nc.rightEncoderName.set(\"" + set.rightName + "\");\nc.strafeEncoderName.set(\"" + set.strafeName + "\");\n" +
                 "c.leftPodY.set(" + r4(ref.leftPodY) + ");\nc.rightPodY.set(" + r4(ref.rightPodY) + ");\nc.strafePodX.set(" + r4(ref.strafePodX) + ");\n" +
                 "c.forwardTicksToInches.set(" + ref.forwardInPerTick + ");\nc.strafeTicksToInches.set(" + ref.strafeInPerTick + ");\n" +
-                "c.turnTicksToRadians.set(" + ref.forwardInPerTick + ");\n" +
+                "c.turnTicksToRadians.set(" + ref.turnRadPerTick + ");\n" +
                 "c.leftEncoderDirection.set(" + dl + ");\nc.rightEncoderDirection.set(" + dr + ");\nc.strafeEncoderDirection.set(" + ds + ");";
         JsonObject values = new JsonObject();
         values.addProperty("measured", when);
@@ -476,7 +484,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         values.addProperty("strafeEncoderDirection", ds.replace("Encoder.", ""));
         values.addProperty("forwardTicksToInches", ref.forwardInPerTick);
         values.addProperty("strafeTicksToInches", ref.strafeInPerTick);
-        values.addProperty("turnTicksToInches_or_Radians", ref.forwardInPerTick);
+        values.addProperty("turnTicksToInches_or_Radians", ref.turnRadPerTick);
         values.addProperty("leftPodY_inches_plusIsLeft", Double.parseDouble(r4(ref.leftPodY)));
         values.addProperty("rightPodY_inches_plusIsLeft", Double.parseDouble(r4(ref.rightPodY)));
         values.addProperty("strafePodX_inches_plusIsForward", Double.parseDouble(r4(ref.strafePodX)));
@@ -487,7 +495,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         text.append(String.format(Locale.ROOT, "                     TeleOp now             new%n"));
         text.append(String.format(Locale.ROOT, "forwardTicksToInches %-22s %s%n", cur.forwardInPerTick, ref.forwardInPerTick));
         text.append(String.format(Locale.ROOT, "strafeTicksToInches  %-22s %s%n", cur.strafeInPerTick, ref.strafeInPerTick));
-        text.append(String.format(Locale.ROOT, "turnTicksToRadians   %-22s %s%n", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.forwardInPerTick));
+        text.append(String.format(Locale.ROOT, "turnTicksToRadians   %-22s %s%n", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.turnRadPerTick));
         text.append(String.format(Locale.ROOT, "leftPodY             %-22.4f %.4f%nrightPodY            %-22.4f %.4f%nstrafePodX           %-22.4f %.4f%n%n",
                 cur.leftPodY, ref.leftPodY, cur.rightPodY, ref.rightPodY, cur.strafePodX, ref.strafePodX));
         for (String l : b.lines) text.append(l).append("\n");
@@ -495,14 +503,14 @@ public final class ThreeWheel3Tuner extends Procedure {
         ThreeWheelLive.saveResults(text.toString());
         for (String l : b.lines) ThreeWheelLog.add("RESULTS %s", l);
         ThreeWheelLog.add("RESULTS: forward %.10f strafe %.10f turn %.10f pods L %+.4f R %+.4f S %+.4f dirs %s/%s/%s",
-                ref.forwardInPerTick, ref.strafeInPerTick, ref.forwardInPerTick, ref.leftPodY, ref.rightPodY, ref.strafePodX, dl, dr, ds);
+                ref.forwardInPerTick, ref.strafeInPerTick, ref.turnRadPerTick, ref.leftPodY, ref.rightPodY, ref.strafePodX, dl, dr, ds);
         // shown in our frame (user: Pedro's "Complete" screen sat below the frame and ended the session)
         JsonObject r = new JsonObject();
         com.google.gson.JsonArray rows = new com.google.gson.JsonArray();
         Object[][] table = {
                 {"forwardTicksToInches", cur.forwardInPerTick, ref.forwardInPerTick},
                 {"strafeTicksToInches", cur.strafeInPerTick, ref.strafeInPerTick},
-                {"turnTicksToRadians", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.forwardInPerTick},
+                {"turnTicksToRadians", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.turnRadPerTick},
                 {"leftPodY (in)", r4(cur.leftPodY), r4(ref.leftPodY)},
                 {"rightPodY (in)", r4(cur.rightPodY), r4(ref.rightPodY)},
                 {"strafePodX (in)", r4(cur.strafePodX), r4(ref.strafePodX)},

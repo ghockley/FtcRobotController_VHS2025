@@ -17,13 +17,15 @@ final class ThreeWheelRefine {
 
     /** Pedro three-wheel settings in inches; directions are applied to the counts before replay. */
     static final class Params {
-        double forwardInPerTick, strafeInPerTick, leftPodY, rightPodY, strafePodX;
+        double forwardInPerTick, strafeInPerTick, leftPodY, rightPodY, strafePodX, turnRadPerTick;
 
-        Params(double f, double s, double ly, double ry, double sx) {
-            forwardInPerTick = f; strafeInPerTick = s; leftPodY = ly; rightPodY = ry; strafePodX = sx;
+        Params(double f, double s, double ly, double ry, double sx) { this(f, s, ly, ry, sx, f); }
+
+        Params(double f, double s, double ly, double ry, double sx, double turn) {
+            forwardInPerTick = f; strafeInPerTick = s; leftPodY = ly; rightPodY = ry; strafePodX = sx; turnRadPerTick = turn;
         }
 
-        Params copy() { return new Params(forwardInPerTick, strafeInPerTick, leftPodY, rightPodY, strafePodX); }
+        Params copy() { return new Params(forwardInPerTick, strafeInPerTick, leftPodY, rightPodY, strafePodX, turnRadPerTick); }
     }
 
     /** Final pose of a recording: x, y in inches, heading in radians (unwrapped). */
@@ -34,8 +36,8 @@ final class ThreeWheelRefine {
         for (long[] s : samples) {
             double dL = (s[0] - prev[0]) * dirs[0], dR = (s[1] - prev[1]) * dirs[1], dS = (s[2] - prev[2]) * dirs[2];
             prev = s;
-            // Pedro ThreeWheelLocalizer.update (revhub 3.0.1), with turnTicksToRadians = forwardTicksToInches:
-            double dTh = p.forwardInPerTick * (dR - dL) / spacing;
+            // Pedro ThreeWheelLocalizer.update (revhub 3.0.1)
+            double dTh = p.turnRadPerTick * (dR - dL) / spacing;
             double dx = p.forwardInPerTick * (dR * p.leftPodY - dL * p.rightPodY) / spacing;
             double dy = p.strafeInPerTick * (dS - p.strafePodX * (dR - dL) / spacing);
             double mid = th + dTh / 2;
@@ -104,7 +106,7 @@ final class ThreeWheelRefine {
     }
 
     private static Params toParams(Params base, double center, double[] q) {
-        return new Params(base.forwardInPerTick, base.forwardInPerTick * q[1], center + q[0] / 2, center - q[0] / 2, base.strafePodX);
+        return new Params(base.forwardInPerTick, base.forwardInPerTick * q[1], center + q[0] / 2, center - q[0] / 2, base.strafePodX, base.turnRadPerTick);
     }
 
     private static double[] residuals(List<List<long[]>> loops, double[] dirs, Params base, double center, double[] q, double tapeSpacing) {
