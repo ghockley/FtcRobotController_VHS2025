@@ -22,25 +22,60 @@ public class RobotBase {
     private static final String CONFIG_ALPHABOT = "2026 new";
     private static final String CONFIG_BETABOT = "2026-plan-a";
 
+    /** Each robot's Control Hub serial number (fixed in the hub; `adb shell getprop ro.serialno`). */
+    private static final String HUB_ALPHABOT = "8a4264b868a81765";
+    private static final String HUB_BETABOT = "5251872430c05b74";
+
     private static RobotId CACHED_ID;
     private static final java.util.Map<String, RobotId> ROBOT_BY_CONFIG =
             java.util.Map.of(CONFIG_ALPHABOT, RobotId.ALPHABOT, CONFIG_BETABOT, RobotId.BETABOT);
+    private static final java.util.Map<String, RobotId> ROBOT_BY_HUB =
+            java.util.Map.of(HUB_ALPHABOT, RobotId.ALPHABOT, HUB_BETABOT, RobotId.BETABOT);
 
     /**
-     * Identifies the robot from the active configuration file name so one build runs
-     * on both robots. Looked up once per process and logged; callers can use it to
-     * pick per-robot constants (e.g. pedro localizer configs).
+     * Identifies the robot so one build runs on both robots: by its Control Hub first (works
+     * whatever the configuration file is called), then by the active configuration file name.
+     * Looked up once per process and logged; callers can use it to pick per-robot constants
+     * (e.g. pedro localizer configs).
      */
     public static RobotId robotId(HardwareMap hardwareMap) {
         if (CACHED_ID == null) {
             String config = activeConfigName(hardwareMap);
-            CACHED_ID = ROBOT_BY_CONFIG.getOrDefault(config, RobotId.UNKNOWN);
+            String hub = controlHubSerial();
+            CACHED_ID = robotIdFor(hub, config);
             if (CACHED_ID == RobotId.UNKNOWN) {
-                RobotLog.ww("RobotBase", "active config '" + config + "' matches no robot; id UNKNOWN");
+                RobotLog.ww("RobotBase", "Control Hub '" + hub + "' and active config '" + config
+                        + "' match no robot; id UNKNOWN");
             }
-            RobotLog.ii("RobotBase", "active config '" + config + "' -> " + CACHED_ID);
+            RobotLog.ii("RobotBase", "Control Hub '" + hub + "', active config '" + config + "' -> " + CACHED_ID);
         }
         return CACHED_ID;
+    }
+
+    /** The robot for a Control Hub serial, else for a configuration file name (UNKNOWN if neither). */
+    public static RobotId robotIdFor(String hubSerial, String config) {
+        RobotId byHub = hubSerial == null ? null
+                : ROBOT_BY_HUB.get(hubSerial.trim().toLowerCase(java.util.Locale.ROOT));
+        return byHub != null ? byHub : robotIdForConfig(config);
+    }
+
+    /** This Control Hub's serial number, or null if it can't be read. */
+    static String controlHubSerial() {
+        try {
+            @SuppressWarnings("deprecation") String serial = android.os.Build.SERIAL;
+            if (serial != null && !serial.isEmpty() && !"unknown".equalsIgnoreCase(serial)) {
+                return serial;
+            }
+        } catch (Throwable ignored) {
+            // fall through to the system property
+        }
+        try {
+            Class<?> props = Class.forName("android.os.SystemProperties");
+            Object serial = props.getMethod("get", String.class).invoke(null, "ro.serialno");
+            return serial instanceof String && !((String) serial).isEmpty() ? (String) serial : null;
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     /** Name of the currently active configuration file, as shown on the Driver Station. */

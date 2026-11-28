@@ -72,9 +72,32 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     private final double[] podMotion = new double[3];
     private final ElapsedTime driveTimer = new ElapsedTime();
 
+    /**
+     * Starting drive ramps for each control setup: time from stopped to full command (up) and from
+     * full to stopped (down). The bumpers still change them while driving, and anti-slip (B) still
+     * makes them gentler.
+     */
+    public enum RampSetup {
+        NORMAL("Normal", 400, 200),
+        // Solomon's One Controller TeleOp (Nov 28): ACCEL 5.0/s -> 0 to full in 0.2 s,
+        // DECEL 6.0/s -> full to 0 in 1/6 s.
+        SOLOMON("Solomon", 200, 167);
+
+        public final String label;
+        public final int upMs;
+        public final int downMs;
+
+        RampSetup(String label, int upMs, int downMs) {
+            this.label = label;
+            this.upMs = upMs;
+            this.downMs = downMs;
+        }
+    }
+
     private double driveSpeedModifier = 1.0;
-    private int rampUpTimeMs = 400;
-    private int rampDownTimeMs = 200;
+    private RampSetup rampSetup = RampSetup.NORMAL;
+    private int rampUpTimeMs = RampSetup.NORMAL.upMs;
+    private int rampDownTimeMs = RampSetup.NORMAL.downMs;
     private double forwardCommand;
     private double strafeCommand;
     private double turnCommand;
@@ -95,6 +118,17 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         this.backLeft = backLeft;
         this.backRight = backRight;
     }
+
+    /** Sets the starting ramps for a control setup (call before START; the bumpers adjust from here). */
+    public void setRampSetup(RampSetup setup) {
+        rampSetup = setup;
+        rampUpTimeMs = setup.upMs;
+        rampDownTimeMs = setup.downMs;
+    }
+
+    public RampSetup getRampSetup() { return rampSetup; }
+    public int getRampUpTimeMs() { return rampUpTimeMs; }
+    public int getRampDownTimeMs() { return rampDownTimeMs; }
 
     public DcMotor getFrontLeft() { return frontLeft; }
     public DcMotor getFrontRight() { return frontRight; }
@@ -190,7 +224,8 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         String rampDown = formatRampTime(rampDownTimeMs);
         telemetryMirror.addData("Drive ramp up (LB slower / RB faster)", rampUp);
         telemetryMirror.addData("Drive ramp down (hold X with LB/RB)", rampDown);
-        telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / up " + rampUp + " / down " + rampDown);
+        telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / up " + rampUp + " / down " + rampDown
+                + " (" + rampSetup.label + ")");
     }
 
     static double stickRampFraction(double forward, double strafe, double forwardDelta, double strafeDelta,

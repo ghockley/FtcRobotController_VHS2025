@@ -53,6 +53,13 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.update();
 
         robotBase = RobotBase.createForTeleOp(hardwareMap, enableTurnPositionHold());
+        if (robotBase.getMecanumDrive() instanceof PedroPathingMecanumDrive) {
+            ((PedroPathingMecanumDrive) robotBase.getMecanumDrive()).setRampSetup(rampSetup());
+        }
+        telemetryMirror.addData("Robot", String.valueOf(RobotBase.robotId(hardwareMap)));
+        telemetryMirror.addData("Controls", rampSetup().label + " ramps: up " + rampSetup().upMs
+                + " ms, down " + rampSetup().downMs + " ms");
+        telemetryMirror.update();
         showMechanismStatus = RobotBase.robotId(hardwareMap) == RobotBase.RobotId.BETABOT;
         if (showMechanismStatus) {
             motorPortTelemetry = new BetaBotMotorPortTelemetry(hardwareMap);
@@ -78,6 +85,11 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
 
     protected boolean enableTurnPositionHold() {
         return true;
+    }
+
+    /** Starting drive ramps for this TeleOp's control setup (Normal; see SolomonRampsTeleOp). */
+    protected PedroPathingMecanumDrive.RampSetup rampSetup() {
+        return PedroPathingMecanumDrive.RampSetup.NORMAL;
     }
 
     @Override
