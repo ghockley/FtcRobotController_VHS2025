@@ -17,6 +17,7 @@ import com.pedropathing.tuning.autotune.TuningOpMode;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.BuildConfig;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
+import org.firstinspires.ftc.teamcode.robot.RobotBase;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -86,6 +87,9 @@ public final class ThreeWheel3Tuner extends Procedure {
 
     private SharedPreferences prefs;
     private String profile;
+    /** This robot's TeleOp localizer settings (picked like TeleOp does, from the active configuration name). */
+    static ThreeWheelConfig robotConfig = Constants.LOCALIZER_CONFIG_BETA;
+    static String robotLabel = "BetaBot";
     private List<Set3> sets;
     private Set3 set;
 
@@ -100,6 +104,12 @@ public final class ThreeWheel3Tuner extends Procedure {
             try {
                 prefs = AppUtil.getDefContext().getSharedPreferences("team3861-three-wheel-3", Context.MODE_PRIVATE);
                 profile = ThreeWheelStore.activeProfile();
+                RobotBase.RobotId id = RobotBase.robotIdForConfig(profile);
+                robotConfig = Constants.localizerConfigFor(id);
+                String cfgName = robotConfig == Constants.LOCALIZER_CONFIG_BETA ? "LOCALIZER_CONFIG_BETA" : "LOCALIZER_CONFIG_ALPHA";
+                robotLabel = (id == RobotBase.RobotId.BETABOT ? "BetaBot" : id == RobotBase.RobotId.ALPHABOT ? "AlphaBot"
+                        : "Unknown robot (using AlphaBot's settings, like TeleOp)") + " · config \"" + profile + "\" · TeleOp " + cfgName;
+                ThreeWheelLog.add("Robot: %s", robotLabel);
                 sets = new ArrayList<>(Arrays.asList(JSON.fromJson(prefs.getString(profile, "[]"), Set3[].class)));
                 set = sets.isEmpty() ? null : sets.get(0);
                 setup();
@@ -164,7 +174,7 @@ public final class ThreeWheel3Tuner extends Procedure {
     }
 
     private Set3 defaults() {
-        ThreeWheelConfig c = Constants.LOCALIZER_CONFIG_BETA;
+        ThreeWheelConfig c = robotConfig;
         Set3 d = new Set3();
         d.leftName = c.leftEncoderName.get(); d.rightName = c.rightEncoderName.get(); d.strafeName = c.strafeEncoderName.get();
         d.tapeLeftY = c.leftPodY.get(); d.tapeRightY = c.rightPodY.get(); d.tapeStrafeX = c.strafePodX.get();
@@ -286,13 +296,13 @@ public final class ThreeWheel3Tuner extends Procedure {
     // ---------------- Refine: closed loops from the start mark, and the fixed-leg Scale ----------------
     /** The robot's current (TeleOp) settings: the starting point for Refine. */
     static ThreeWheelRefine.Params current() {
-        ThreeWheelConfig c = Constants.LOCALIZER_CONFIG_BETA;
+        ThreeWheelConfig c = robotConfig;
         return new ThreeWheelRefine.Params(c.forwardTicksToInches.get(), c.strafeTicksToInches.get(),
                 c.leftPodY.get(), c.rightPodY.get(), c.strafePodX.get());
     }
 
     static double[] currentDirs() {
-        ThreeWheelConfig c = Constants.LOCALIZER_CONFIG_BETA;
+        ThreeWheelConfig c = robotConfig;
         return new double[]{c.leftEncoderDirection.get(), c.rightEncoderDirection.get(), c.strafeEncoderDirection.get()};
     }
 
@@ -415,7 +425,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         double strafeTpi = s != null ? s.strafeTicksPerInch : 1 / cur.strafeInPerTick;
         // Heading = turn x (right - left ticks) / pod spacing. The spin with your tape spacing measures exactly that, so the
         // turn value comes from the spin (it can differ from forward, as in TeleOp: forward 1/521, turn 1/503).
-        double turn = spinTpi != null ? 1 / spinTpi : marksTpi != null ? 1 / tpi : Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get();
+        double turn = spinTpi != null ? 1 / spinTpi : marksTpi != null ? 1 / tpi : robotConfig.turnTicksToRadians.get();
         b.lines.add(String.format(Locale.ROOT, "Turn value %.10f, from %s", turn,
                 spinTpi != null ? "your Turn spin with your tape spacing" : marksTpi != null ? "the lines (no Turn yet: = forward)" : "TeleOp"));
         if (spinTpi != null && marksTpi != null) {
@@ -490,12 +500,12 @@ public final class ThreeWheel3Tuner extends Procedure {
         values.addProperty("strafePodX_inches_plusIsForward", Double.parseDouble(r4(ref.strafePodX)));
         values.addProperty("ticksPerInchSource", b.scaleSource);
         String json = new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(values);
-        StringBuilder text = new StringBuilder("Pedro Pathing three-wheel localizer numbers\nMeasured " + when + ", profile " + profile
+        StringBuilder text = new StringBuilder("Pedro Pathing three-wheel localizer numbers\nRobot: " + robotLabel + "\nMeasured " + when + ", profile " + profile
                 + ", build " + BuildConfig.VERSION_NAME + "\n\n");
         text.append(String.format(Locale.ROOT, "                     TeleOp now             new%n"));
         text.append(String.format(Locale.ROOT, "forwardTicksToInches %-22s %s%n", cur.forwardInPerTick, ref.forwardInPerTick));
         text.append(String.format(Locale.ROOT, "strafeTicksToInches  %-22s %s%n", cur.strafeInPerTick, ref.strafeInPerTick));
-        text.append(String.format(Locale.ROOT, "turnTicksToRadians   %-22s %s%n", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.turnRadPerTick));
+        text.append(String.format(Locale.ROOT, "turnTicksToRadians   %-22s %s%n", robotConfig.turnTicksToRadians.get(), ref.turnRadPerTick));
         text.append(String.format(Locale.ROOT, "leftPodY             %-22.4f %.4f%nrightPodY            %-22.4f %.4f%nstrafePodX           %-22.4f %.4f%n%n",
                 cur.leftPodY, ref.leftPodY, cur.rightPodY, ref.rightPodY, cur.strafePodX, ref.strafePodX));
         for (String l : b.lines) text.append(l).append("\n");
@@ -510,7 +520,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         Object[][] table = {
                 {"forwardTicksToInches", cur.forwardInPerTick, ref.forwardInPerTick},
                 {"strafeTicksToInches", cur.strafeInPerTick, ref.strafeInPerTick},
-                {"turnTicksToRadians", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.turnRadPerTick},
+                {"turnTicksToRadians", robotConfig.turnTicksToRadians.get(), ref.turnRadPerTick},
                 {"leftPodY (in)", r4(cur.leftPodY), r4(ref.leftPodY)},
                 {"rightPodY (in)", r4(cur.rightPodY), r4(ref.rightPodY)},
                 {"strafePodX (in)", r4(cur.strafePodX), r4(ref.strafePodX)},
@@ -548,6 +558,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         v.addProperty("step", step);
         v.addProperty("instruction", instruction);
         v.addProperty("livePort", ThreeWheelLive.PORT);
+        v.addProperty("robot", robotLabel);
         if (set != null) {
             JsonObject s = new JsonObject();
             s.addProperty("distance", set.distance);

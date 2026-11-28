@@ -357,7 +357,7 @@
             const r = page.pending || {};
             const refined = page.step === "REFINED";
             box.append(el("h2", "", refined ? "Refined: Pedro's numbers, checked against Loop 3" : "Results: Pedro's numbers"));
-            p("Ticks per inch from: " + (r.source || "—") + ". Turn from your spin with the tape spacing. Pod positions from your tape. Change = new vs TeleOp now.");
+            p("Ticks per inch from: " + (r.source || "—") + ". Turn from your spin with the tape spacing. Pod positions from your tape. Change = new vs this robot's TeleOp now.");
             const t = el("table", "tw3-results");
             const head = el("tr");
             for (const h of ["Setting", "TeleOp now", "New", "Change"]) head.append(el("th", "", h));
@@ -461,6 +461,7 @@
         setupInputs.clear();
         const header = el("header", "three-wheel-header");
         header.append(el("h1", "", "Three Wheel Tuner"));
+        if (page.robot) header.append(el("div", "tw3-robot", "Robot: " + page.robot));
         const h = el("div", "three-wheel-actions");
         if (page.phase === "steps") h.append(button("Setup", () => submit("SETUP")));
         h.append(button("Tune menu", () => location.assign("/")));
