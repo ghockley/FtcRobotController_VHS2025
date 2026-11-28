@@ -191,12 +191,12 @@ public final class ThreeWheel3Tuner extends Procedure {
                     turn(); break;
                 case "RESULTS":
                     if (set.forward() == null || set.strafe() == null) { notice = "Finish Forward and Strafe first."; break; }
-                    results();
+                    results("RESULTS");
                     break;
                 case "LOOP3": loop("LOOP3"); break;
                 case "REFINED":
                     if (set.loop3.isEmpty() && set.forward() == null && set.turnCounts == null) { notice = "Do Forward, Turn or Loop 3 first."; break; }
-                    results();
+                    results("REFINED");
                     break;
                 default: notice = "Choose a step.";
             }
@@ -448,7 +448,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         return b;
     }
 
-    private void results() throws InterruptedException {
+    private void results(String which) throws InterruptedException {
         Best b = best();
         ThreeWheelRefine.Params cur = current(), ref = b.p;
         String dl = enc(b.dirs[0]), dr = enc(b.dirs[1]), ds = enc(b.dirs[2]);
@@ -520,6 +520,14 @@ public final class ThreeWheel3Tuner extends Procedure {
         for (Object[] row : table) {
             com.google.gson.JsonArray a = new com.google.gson.JsonArray();
             for (Object o : row) a.add(String.valueOf(o));
+            String pct = "—";
+            try {
+                double now = Double.parseDouble(String.valueOf(row[1])), nu = Double.parseDouble(String.valueOf(row[2]));
+                pct = now == 0 ? "—" : String.format(Locale.ROOT, "%+.2f%%", (nu - now) / Math.abs(now) * 100);
+            } catch (NumberFormatException e) {
+                pct = String.valueOf(row[1]).equals(String.valueOf(row[2])) ? "same" : "changed";
+            }
+            a.add(pct);
             rows.add(a);
         }
         r.add("rows", rows);
@@ -528,7 +536,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         r.addProperty("stock", stock);
         r.addProperty("team", team);
         r.addProperty("json", json);
-        Inputs screen = inputs("Results", view("results", "RESULTS", "", r));
+        Inputs screen = inputs("Results", view("results", which, "", r));
         screen.s("Action").withDefault("back");
         awaitInputs(screen);
     }

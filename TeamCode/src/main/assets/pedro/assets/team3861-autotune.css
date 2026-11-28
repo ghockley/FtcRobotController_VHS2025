@@ -257,3 +257,4 @@ html, body { overflow-y: auto !important; height: auto !important; }
 .tw3-code-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: .3rem; }
 .tw3-code textarea { width: 100%; box-sizing: border-box; font: .78rem/1.4 ui-monospace, monospace; resize: vertical; }
 .tw3-main.tw3-wide { grid-template-columns: 1fr; }
+.tw3-results tr.tw3-big td:last-child { color: #b42318; font-weight: 700; }

@@ -21,7 +21,7 @@
     ];
     const labels = Object.assign({}, rows[0][1], rows[1][1]);
     let page, request, socket, sending = false, direction = "normal", autoStart = false;
-    let robotLog = [], live = null, liveTimer = null, liveFailures = 0;
+    let robotLog = [], live = null, liveTimer = null, liveFailures = 0, pendingStep = null;
 
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     function button(text, action, primary = false) {
@@ -104,6 +104,14 @@
             clean.add(copy);
             event.stopImmediatePropagation();
             socket.dispatchEvent(copy);
+            if (pendingStep && page.phase === "steps") {   // a card clicked on Results or a Prepare screen
+                const k = pendingStep;
+                pendingStep = null;
+                render();
+                submit(k);
+                return;
+            }
+            pendingStep = null;
             render();
             return;
         }
@@ -145,10 +153,14 @@
             const nav = el("nav", "three-wheel-cards tw3-cards");
             for (const [key, label] of Object.entries(items)) {
                 const current = key === page.step;
-                const card = button(label, () => submit(key));
+                const card = button(label, () => {
+                    if (page.phase === "steps") return submit(key);
+                    pendingStep = key;                  // from Results or Prepare: back to the steps, then open this card
+                    submit("back", { Direction: direction });
+                });
                 card.classList.add("three-wheel-step");
                 card.dataset.state = current ? "current" : done[key] ? "saved" : "ready";
-                card.disabled = page.phase !== "steps" || !!needs[key];
+                card.disabled = !["steps", "results", "prepare"].includes(page.phase) || !!needs[key] || (key === page.step && page.phase !== "steps");
                 card.append(el("small", "three-wheel-step-status", current ? "Current step" : done[key] ? "Saved" : needs[key] || "Ready"));
                 const value = key === "SETUP" ? (page.set ? `lines ${page.set.distance} in · ${page.set.turns} turns` : "") : s[key];
                 if (value) card.append(el("span", "three-wheel-step-value", value));
@@ -343,21 +355,27 @@
             box.append(el("div", "tw3-live", "Waiting for live numbers…"));
         } else if (page.phase === "results") {
             const r = page.pending || {};
-            box.append(el("h2", "", "Pedro's numbers"));
-            p("Ticks per inch from: " + (r.source || "—") + ". Pod positions from your tape. Turn = forward (three pods).");
+            const refined = page.step === "REFINED";
+            box.append(el("h2", "", refined ? "Refined: Pedro's numbers, checked against Loop 3" : "Results: Pedro's numbers"));
+            p("Ticks per inch from: " + (r.source || "—") + ". Turn from your spin with the tape spacing. Pod positions from your tape. Change = new vs TeleOp now.");
             const t = el("table", "tw3-results");
             const head = el("tr");
-            for (const h of ["Setting", "TeleOp now", "New"]) head.append(el("th", "", h));
+            for (const h of ["Setting", "TeleOp now", "New", "Change"]) head.append(el("th", "", h));
             t.append(head);
             for (const row of r.rows || []) {
                 const tr = el("tr");
                 row.forEach((v, i) => tr.append(el(i ? "td" : "th", "", v)));
                 if (row[1] !== row[2]) tr.classList.add("tw3-changed");
+                const pct = parseFloat(row[3]);
+                if (!Number.isNaN(pct) && Math.abs(pct) >= 1) tr.classList.add("tw3-big");
                 t.append(tr);
             }
             box.append(t);
             const ul = el("ul", "tw3-checks");
-            for (const c of r.checks || []) ul.append(el("li", "", c));
+            const checks = r.checks || [];
+            const loopFirst = refined ? [...checks.filter((c) => /Loop 3/.test(c)), ...checks.filter((c) => !/Loop 3/.test(c))] : checks;
+            if (refined && !checks.some((c) => /Loop 3/.test(c))) ul.append(el("li", "", "No Loop 3 recorded yet: run Loop 3 to check these numbers."));
+            for (const c of loopFirst) ul.append(el("li", "", c));
             box.append(ul);
             const a = el("a", "three-wheel-primary tw3-download", "Download the report (.txt)");
             a.href = `http://${location.hostname}:${page.livePort || 10159}/results.txt`;
