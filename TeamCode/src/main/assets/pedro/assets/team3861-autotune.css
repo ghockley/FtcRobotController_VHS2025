@@ -198,6 +198,10 @@
 .three-wheel-history select { max-width: 100%; padding: .35rem; color: var(--tw-text); background: var(--tw-surface); }
 .three-wheel-history dl { grid-template-columns: max-content minmax(0, 1fr); margin: .8rem 0; }
 
+.three-wheel-robot-log { margin-top: .9rem; border-top: 1px solid var(--tw-border, #d0d7de); padding-top: .6rem; }
+.three-wheel-robot-log h3 { margin: 0 0 .35rem; font-size: .95rem; }
+.three-wheel-robot-log pre { margin: 0; max-height: 14rem; overflow: auto; white-space: pre-wrap; font: .8rem/1.45 ui-monospace, monospace; }
+
 @media (max-width: 900px) {
     .three-wheel-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .three-wheel-work { grid-template-columns: minmax(0, 1fr) auto; }

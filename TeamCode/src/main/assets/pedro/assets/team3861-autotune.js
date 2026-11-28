@@ -463,5 +463,21 @@
             deck.append(renderCards());
             if (!native) deck.append(renderWork());
         }
+        deck.append(renderRobotLog());
+    }
+
+    // The robot's own tuner log: raw pod counts at the start and end of every step, what was calculated,
+    // and every save or rejection with its reason. Newest at the bottom. Also kept on the Control Hub in
+    // FIRST/team3861/autotune-log.txt.
+    let robotLog = [];
+    function renderRobotLog() {
+        if (Array.isArray(page.log)) robotLog = page.log;
+        const box = element("section", "three-wheel-robot-log");
+        box.append(element("h3", "", "Robot log"));
+        const body = element("pre", "", robotLog.length ? robotLog.join("
+") : "No measurements logged since the robot app started.");
+        box.append(body);
+        requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+        return box;
     }
 })();

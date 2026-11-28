@@ -18,6 +18,7 @@ final class ThreeWheelPage {
         if (capture != null) view.add("capture", ThreeWheelStore.JSON.toJsonTree(capture));
         if (pending != null) view.add("pending", ThreeWheelStore.JSON.toJsonTree(pending));
         if (history != null) view.add("history", ThreeWheelStore.JSON.toJsonTree(history));
+        view.add("log", ThreeWheelStore.JSON.toJsonTree(ThreeWheelLog.recent()));
         return PREFIX + view;
     }
 }

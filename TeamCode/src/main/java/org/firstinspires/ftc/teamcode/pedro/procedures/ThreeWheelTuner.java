@@ -168,6 +168,8 @@ public class ThreeWheelTuner extends Procedure {
         Inputs.Field<Double> strafePodDistance = reference.d("Strafe pod distance from robot center (inches)").withDefault(0.0);
         awaitInputs(reference);
 
+        ThreeWheelLog.add("New set: push %.1f in · pods %.2f in apart · strafe pod %.2f in from center · encoders L=%s R=%s S=%s",
+                distance, podSeparation.get(), strafePodDistance.get(), leftEncoder.get(), rightEncoder.get(), strafeEncoder.get());
         return new ThreeWheelCapture(profile, List.of(leftEncoder.get(), rightEncoder.get(),
                 strafeEncoder.get(), frontLeft.get(), backLeft.get(), frontRight.get(), backRight.get()),
                 distance, podSeparation.get(), strafePodDistance.get(), BuildConfig.VERSION_NAME);
@@ -190,17 +192,19 @@ public class ThreeWheelTuner extends Procedure {
             } catch (RejectedMeasurement e) {
                 notice = e.getMessage();
                 RobotLog.ww(DIAGNOSTIC_TAG, "Retry %s: %s", step, notice);
+                ThreeWheelLog.add("%s rejected: %s", step.label, notice);
                 continue;
             }
             Inputs review = screen("review", step, "Review " + step.label, "", reading);
             Inputs.Field<String> decision = review.s("Action").withDefault("save");
             awaitInputs(review);
-            if ("restart".equals(decision.get())) continue;
+            if ("restart".equals(decision.get())) { ThreeWheelLog.add("%s: restarted, reading not kept", step.label); continue; }
             if (!"save".equals(decision.get())) return nextCard(decision.get());
             capture.accept(step, reading);
             capture.complete = allReadingsValid() && geometryProblem() == null;
             save();
             RobotLog.ii(DIAGNOSTIC_TAG, "SAVED %s: %s", step, reading.summary);
+            ThreeWheelLog.add("%s saved: %s", step.label, reading.summary);
             return null;
         }
     }
@@ -372,6 +376,18 @@ public class ThreeWheelTuner extends Procedure {
         });
     }
 
+    /** Raw pod counts (motor direction applied, as Pedro reads them before its own direction setting). */
+    static long[] rawCounts(HardwareMap map, ThreeWheelConfig config) {
+        String[] names = {config.leftEncoderName.get(), config.rightEncoderName.get(), config.strafeEncoderName.get()};
+        long[] out = new long[3];
+        for (int i = 0; i < 3; i++) {
+            DcMotorEx motor = map.get(DcMotorEx.class, names[i]);
+            long position = motor.getCurrentPosition();
+            out[i] = motor.getDirection() == DcMotorSimple.Direction.REVERSE ? -position : position;
+        }
+        return out;
+    }
+
     static ThreeWheelLocalizer localizer(HardwareMap map, ThreeWheelConfig config) {
         for (LynxModule hub : map.getAll(LynxModule.class)) {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
@@ -510,6 +526,9 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
                 measured == null ? primary : measured.primaryTicks,
                 measured == null ? cross : measured.crossTicks,
                 measured == null ? "ZERO_NET" : "MEASURED");
+        ThreeWheelLog.add("%s push END · pod travel L%+d R%+d S%+d ticks · %s", pod, liveDelta[0], liveDelta[1], liveDelta[2],
+                measured == null ? "no usable movement" : String.format(Locale.ROOT, "%+.0f ticks over %.1f in = %.2f ticks/in",
+                        measured.primaryTicks, distance, measured.ticksPerInch));
         return measured;
     }
 
@@ -568,16 +587,25 @@ class ThreeWheelOffsets extends TuningOpMode<List<Double>> {
         localizer.setPose(new Pose(0, 0));
         localizer.update();
         Pose position = null;
+        String side = left ? "Left" : "Right";
 
         waitForStart();
+        long[] start = ThreeWheelTuner.rawCounts(hardwareMap, config);
+        ThreeWheelLog.add("%s offset turn START · pod counts L%d R%d S%d", side, start[0], start[1], start[2]);
         while (!isStopRequested()) {
             localizer.update();
             position = localizer.pose();
         }
+        long[] end = ThreeWheelTuner.rawCounts(hardwareMap, config);
+        long dl = end[0] - start[0], dr = end[1] - start[1], ds = end[2] - start[2];
 
         if (position == null) {
+            ThreeWheelLog.add("%s offset turn END · pod travel L%+d R%+d S%+d ticks · no localizer sample", side, dl, dr, ds);
             return null;
         }
+        ThreeWheelLog.add("%s offset turn END · pod travel L%+d R%+d S%+d ticks (L%+.2f R%+.2f in fwd, S%+.2f in side) · Pedro x%+.2f y%+.2f in · offset %+.2f in, strafe travel %+.2f in",
+                side, dl, dr, ds, dl * forward * leftDirection, dr * forward * rightDirection, ds * strafe * strafeDirection,
+                position.x(), position.y(), -position.x() / Math.PI, position.y() / Math.PI);
         return List.of(-position.x() / Math.PI, position.y() / Math.PI);
     }
 }
@@ -603,6 +631,8 @@ class ThreeWheelTurn extends TuningOpMode<Double> {
         long nextDisplay = System.nanoTime();
 
         waitForStart();
+        long[] start = ThreeWheelTuner.rawCounts(hardwareMap, config);
+        ThreeWheelLog.add("Turn START · pod counts L%d R%d S%d", start[0], start[1], start[2]);
         while (!isStopRequested()) {
             localizer.update();
             if (isStopRequested()) {
@@ -623,6 +653,10 @@ class ThreeWheelTurn extends TuningOpMode<Double> {
         reportedDegrees = Math.toDegrees(turned);
         RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG, "Turn END measuredHeading=%+.2f degrees",
                 reportedDegrees);
+        long[] end = ThreeWheelTuner.rawCounts(hardwareMap, config);
+        ThreeWheelLog.add("Turn END · pod travel L%+d R%+d S%+d ticks · measured %+.1f° using pod spacing %.2f in (left %+.2f, right %+.2f)",
+                end[0] - start[0], end[1] - start[1], end[2] - start[2], reportedDegrees,
+                config.leftPodY.get() - config.rightPodY.get(), config.leftPodY.get(), config.rightPodY.get());
         if (turned <= 0.0) {
             return null;
         }
