@@ -414,14 +414,14 @@
         } else if (page.phase === "confirm") {
             control.append(element("h2", "", page.confirmTitle || title));
             control.append(element("p", "", page.confirmMessage || ""));
-            actions.append(button("Continue", () => send("confirm"), true));
+            actions.append(button("Start", () => send("confirm"), true));
         } else if (page.phase === "measuring") {
             control.append(element("h2", "", page.instruction || title));
             const side = page.step === "STRAFE";
             const way = direction === "reverse" ? (side ? "right" : "backward") : (side ? "left" : "forward");
             control.append(element("p", "", pushes.includes(page.step)
-                ? "On the Driver Hub press START, push " + way + " " + page.capture.distance + " in, then stop moving."
-                : "On the Driver Hub press START, make the measured turn, then stop moving."));
+                ? "Measuring. Push " + way + " " + page.capture.distance + " in, stop moving, then press Stop and review."
+                : "Measuring. Make the turn, stop moving, then press Stop and review."));
             if (request?.canStop) {
                 actions.append(button("Stop and review", () => send("stopOpMode"), true));
                 actions.append(button("Restart this step", () => { restart = true; send("stopOpMode"); }));

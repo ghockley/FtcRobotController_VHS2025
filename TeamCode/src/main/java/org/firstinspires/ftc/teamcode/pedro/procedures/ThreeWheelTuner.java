@@ -592,18 +592,38 @@ class ThreeWheelOffsets extends TuningOpMode<List<Double>> {
         waitForStart();
         long[] start = ThreeWheelTuner.rawCounts(hardwareMap, config);
         ThreeWheelLog.add("%s offset turn START · pod counts L%d R%d S%d", side, start[0], start[1], start[2]);
+        long[] live = start.clone();
+        long nextLog = System.nanoTime() + 1_000_000_000L;
         while (!isStopRequested()) {
             localizer.update();
-            position = localizer.pose();
+            // Same guard as the pushes (#3703): a reading taken as Stop lands can come back as zero and
+            // would corrupt the result, so a sample taken after Stop is never used.
+            if (isStopRequested()) break;
+            Pose sample = localizer.pose();
+            // A hand turn can't move a pod inches between two reads a few milliseconds apart: a jump like
+            // that is a bad read, so keep the last good pose and log it.
+            if (position != null && (Math.abs(sample.x() - position.x()) > 2.0 || Math.abs(sample.y() - position.y()) > 2.0)) {
+                ThreeWheelLog.add("%s offset turn: ignored a jump in one read (x%+.2f y%+.2f -> x%+.2f y%+.2f in)",
+                        side, position.x(), position.y(), sample.x(), sample.y());
+                continue;
+            }
+            position = sample;
+            long now = System.nanoTime();
+            if (now - nextLog >= 0) {
+                live = ThreeWheelTuner.rawCounts(hardwareMap, config);
+                ThreeWheelLog.add("%s offset turn SAMPLE · pod travel L%+d R%+d S%+d ticks · Pedro x%+.2f y%+.2f in",
+                        side, live[0] - start[0], live[1] - start[1], live[2] - start[2], position.x(), position.y());
+                nextLog = now + 1_000_000_000L;
+            }
         }
-        long[] end = ThreeWheelTuner.rawCounts(hardwareMap, config);
+        long[] end = live;
         long dl = end[0] - start[0], dr = end[1] - start[1], ds = end[2] - start[2];
 
         if (position == null) {
             ThreeWheelLog.add("%s offset turn END · pod travel L%+d R%+d S%+d ticks · no localizer sample", side, dl, dr, ds);
             return null;
         }
-        ThreeWheelLog.add("%s offset turn END · pod travel L%+d R%+d S%+d ticks (L%+.2f R%+.2f in fwd, S%+.2f in side) · Pedro x%+.2f y%+.2f in · offset %+.2f in, strafe travel %+.2f in",
+        ThreeWheelLog.add("%s offset turn END · last live pod travel L%+d R%+d S%+d ticks (L%+.2f R%+.2f in fwd, S%+.2f in side) · Pedro x%+.2f y%+.2f in · offset %+.2f in, strafe travel %+.2f in",
                 side, dl, dr, ds, dl * forward * leftDirection, dr * forward * rightDirection, ds * strafe * strafeDirection,
                 position.x(), position.y(), -position.x() / Math.PI, position.y() / Math.PI);
         return List.of(-position.x() / Math.PI, position.y() / Math.PI);
@@ -633,6 +653,8 @@ class ThreeWheelTurn extends TuningOpMode<Double> {
         waitForStart();
         long[] start = ThreeWheelTuner.rawCounts(hardwareMap, config);
         ThreeWheelLog.add("Turn START · pod counts L%d R%d S%d", start[0], start[1], start[2]);
+        long[] live = start.clone();
+        long nextLog = System.nanoTime() + 1_000_000_000L;
         while (!isStopRequested()) {
             localizer.update();
             if (isStopRequested()) {
@@ -640,6 +662,12 @@ class ThreeWheelTurn extends TuningOpMode<Double> {
             }
             turned = localizer.getTotalHeading() - startHeading;
             long now = System.nanoTime();
+            if (now - nextLog >= 0) {
+                live = ThreeWheelTuner.rawCounts(hardwareMap, config);
+                ThreeWheelLog.add("Turn SAMPLE · pod travel L%+d R%+d S%+d ticks · heading %+.1f°",
+                        live[0] - start[0], live[1] - start[1], live[2] - start[2], Math.toDegrees(turned));
+                nextLog = now + 1_000_000_000L;
+            }
             if (now >= nextDisplay) {
                 telemetry.addData("Measured heading", "%+.1f°", Math.toDegrees(turned));
                 telemetry.update();
@@ -653,8 +681,8 @@ class ThreeWheelTurn extends TuningOpMode<Double> {
         reportedDegrees = Math.toDegrees(turned);
         RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG, "Turn END measuredHeading=%+.2f degrees",
                 reportedDegrees);
-        long[] end = ThreeWheelTuner.rawCounts(hardwareMap, config);
-        ThreeWheelLog.add("Turn END · pod travel L%+d R%+d S%+d ticks · measured %+.1f° using pod spacing %.2f in (left %+.2f, right %+.2f)",
+        long[] end = live;
+        ThreeWheelLog.add("Turn END · last live pod travel L%+d R%+d S%+d ticks · measured %+.1f° using pod spacing %.2f in (left %+.2f, right %+.2f)",
                 end[0] - start[0], end[1] - start[1], end[2] - start[2], reportedDegrees,
                 config.leftPodY.get() - config.rightPodY.get(), config.leftPodY.get(), config.rightPodY.get());
         if (turned <= 0.0) {
