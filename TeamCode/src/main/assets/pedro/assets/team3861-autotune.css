@@ -231,3 +231,19 @@ html, body { overflow-y: auto !important; height: auto !important; }
 .tw3-setup-row label { display: grid; gap: .2rem; font-size: .9rem; }
 .tw3-setup-row input { padding: .35rem .45rem; font: 1rem ui-monospace, monospace; }
 .tw3-setup .three-wheel-primary { justify-self: start; padding: .5rem 1.4rem; }
+
+/* Two rows of step cards and the robot drawing with the setup numbers on it (user, Nov 27). */
+.tw3-rows { display: grid; gap: .45rem; margin-bottom: .8rem; }
+.tw3-row { display: grid; grid-template-columns: 6.2rem minmax(0, 1fr); align-items: stretch; gap: .5rem; }
+.tw3-row-name { align-self: center; font-weight: 700; color: var(--tw-muted, #475a77); }
+.tw3-cards { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)) !important; }
+.tw3-main { display: grid; grid-template-columns: minmax(18rem, 1fr) auto; gap: 1rem; align-items: start; }
+.tw3-drawing { position: relative; flex: none; }
+.tw3-drawing svg { position: absolute; left: 0; top: 0; }
+.tw3-tag { position: absolute; display: grid; gap: .1rem; font: .72rem/1.2 system-ui, sans-serif; color: #475a77; }
+.tw3-tag b { font: 600 .9rem ui-monospace, monospace; color: #172943; }
+.tw3-tag input { width: 100%; box-sizing: border-box; padding: .15rem .25rem; font: .85rem ui-monospace, monospace; }
+.tw3-spec { position: absolute; font: .75rem system-ui, sans-serif; color: #2456be; }
+.tw3-arrow { position: absolute; white-space: nowrap; }
+.tw3-setup-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+@media (max-width: 1000px) { .tw3-main { grid-template-columns: 1fr; } }

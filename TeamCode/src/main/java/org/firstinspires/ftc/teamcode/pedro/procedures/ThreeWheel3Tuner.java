@@ -45,12 +45,23 @@ public final class ThreeWheel3Tuner extends Procedure {
         long createdAt = System.currentTimeMillis(), updatedAt = createdAt;
         long[] forwardOut, forwardBack, strafeOut, strafeBack, turnCounts;
         int forwardSign = 1, strafeSign = 1;
+        // Refine (user, Nov 27): wheel sizes for the spec check, and the loop recordings (raw counts from the start mark)
+        double podWheelMm = 32, countsPerRev = 2000, driveWheelMm = 104, scaleDistance = 96, loopRounds = 2;
+        List<List<long[]>> loop1 = new ArrayList<>(), loop3 = new ArrayList<>();
+        List<long[]> scaleLegs;
+
+        double specTicksPerInch() { return countsPerRev / (Math.PI * podWheelMm / 25.4); }
         double turnsDone;
 
         boolean sameSetup(Set3 o) {
             return o != null && leftName.equals(o.leftName) && rightName.equals(o.rightName) && strafeName.equals(o.strafeName)
-                    && distance == o.distance && turns == o.turns && tapeLeftY == o.tapeLeftY
-                    && tapeRightY == o.tapeRightY && tapeStrafeX == o.tapeStrafeX;
+                    && near(distance, o.distance) && near(turns, o.turns) && near(tapeLeftY, o.tapeLeftY)
+                    && near(tapeRightY, o.tapeRightY) && near(tapeStrafeX, o.tapeStrafeX);
+        }
+
+        // the page shows 4 decimals; a difference under a thousandth of an inch isn't a new setup
+        private static boolean near(double a, double b) {
+            return Math.abs(a - b) < 1e-3;
         }
 
         ThreeWheel3Math.Push forward() {
@@ -116,6 +127,11 @@ public final class ThreeWheel3Tuner extends Procedure {
         Inputs.Field<Double> ly = in.d("Left pod Y, tape (inches, + = left of center)").withDefault(d.tapeLeftY);
         Inputs.Field<Double> ry = in.d("Right pod Y, tape (inches, - = right of center)").withDefault(d.tapeRightY);
         Inputs.Field<Double> sx = in.d("Strafe pod X, tape (inches, - = behind center)").withDefault(d.tapeStrafeX);
+        Inputs.Field<Double> podMm = in.d("Pod wheel diameter (mm)").withDefault(d.podWheelMm);
+        Inputs.Field<Double> cpr = in.d("Encoder counts per turn").withDefault(d.countsPerRev);
+        Inputs.Field<Double> driveMm = in.d("Drive wheel diameter (mm)").withDefault(d.driveWheelMm);
+        Inputs.Field<Double> scaleD = in.d("Scale marks distance (inches)").withDefault(d.scaleDistance);
+        Inputs.Field<Double> rounds = in.d("Loop 1 rounds").withDefault(d.loopRounds);
         awaitInputs(in);
         Set3 n = new Set3();
         n.profile = profile;
@@ -124,7 +140,16 @@ public final class ThreeWheel3Tuner extends Procedure {
         n.distance = dist.get() > 0 ? dist.get() : 48;
         n.turns = turns.get() > 0 ? turns.get() : 3;
         n.tapeLeftY = ly.get(); n.tapeRightY = ry.get(); n.tapeStrafeX = sx.get();
-        if (!n.sameSetup(set)) {
+        n.podWheelMm = podMm.get() > 0 ? podMm.get() : 32;
+        n.countsPerRev = cpr.get() > 0 ? cpr.get() : 2000;
+        n.driveWheelMm = driveMm.get() > 0 ? driveMm.get() : 104;
+        n.scaleDistance = scaleD.get() > 0 ? scaleD.get() : 96;
+        n.loopRounds = rounds.get() > 0 ? rounds.get() : 2;
+        if (n.sameSetup(set)) {   // keep the set; the wheel sizes, mark distance and rounds just update it
+            set.podWheelMm = n.podWheelMm; set.countsPerRev = n.countsPerRev; set.driveWheelMm = n.driveWheelMm;
+            set.scaleDistance = n.scaleDistance; set.loopRounds = n.loopRounds;
+            save();
+        } else {
             sets.add(0, n);
             set = n;
             save();
@@ -162,6 +187,13 @@ public final class ThreeWheel3Tuner extends Procedure {
                 case "RESULTS":
                     if (set.turn() == null) { notice = "Finish Forward, Strafe and Turn first."; break; }
                     results();
+                    return;
+                case "LOOP1": loop("LOOP1"); break;
+                case "LOOP3": loop("LOOP3"); break;
+                case "SCALE": scale(); break;
+                case "REFINED":
+                    if (set.loop1.isEmpty() && set.loop3.isEmpty() && set.scaleLegs == null) { notice = "Do at least one Refine loop or the Scale first."; break; }
+                    refined();
                     return;
                 default: notice = "Choose a step.";
             }
@@ -327,6 +359,166 @@ public final class ThreeWheel3Tuner extends Procedure {
                 t.leftPodY, t.rightPodY, t.strafePodX, forward, lateral, forward, dl, dr, ds);
     }
 
+    // ---------------- Refine: closed loops from the start mark, and the fixed-leg Scale ----------------
+    /** The robot's current (TeleOp) settings: the starting point for Refine. */
+    static ThreeWheelRefine.Params current() {
+        ThreeWheelConfig c = Constants.LOCALIZER_CONFIG_BETA;
+        return new ThreeWheelRefine.Params(c.forwardTicksToInches.get(), c.strafeTicksToInches.get(),
+                c.leftPodY.get(), c.rightPodY.get(), c.strafePodX.get());
+    }
+
+    static double[] currentDirs() {
+        ThreeWheelConfig c = Constants.LOCALIZER_CONFIG_BETA;
+        return new double[]{c.leftEncoderDirection.get(), c.rightEncoderDirection.get(), c.strafeEncoderDirection.get()};
+    }
+
+    private void loop(String which) throws InterruptedException, IOException {
+        boolean one = which.equals("LOOP1");
+        String notice = "";
+        for (;;) {
+            Inputs prep = inputs(one ? "Loop 1" : "Loop 3", view("prepare", which, notice, null));
+            Inputs.Field<String> action = prep.s("Action").withDefault("start");
+            awaitInputs(prep);
+            if (!"start".equals(action.get())) return;
+            String how = one
+                    ? "From the start mark: forward ~48 in, turn ~180, forward back, turn ~180. Repeat " + fmt(set.loopRounds)
+                      + " times. End on the start mark facing the way you started, then click Stop."
+                    : "From the start mark: forward ~48 in, turn ~90 left, strafe back to the start, turn back ~90. End on the "
+                      + "start mark facing the way you started, then click Stop.";
+            List<long[]> rec = runOpMode(new Recorder(which, how, set));
+            if (rec == null || rec.size() < 20) { notice = "Nothing was recorded. Start again."; continue; }
+            double[] miss = ThreeWheelRefine.closure(rec, currentDirs(), current());
+            String summary = String.format(Locale.ROOT, "With the current settings this loop ended %.2f in and %.1f° from the start",
+                    Math.hypot(miss[0], miss[1]), Math.toDegrees(miss[2] / 48));
+            ThreeWheelLog.add("%s recorded: %d samples · %s", which, rec.size(), summary);
+            JsonObject pending = new JsonObject();
+            pending.addProperty("summary", summary);
+            pending.add("checks", JSON.toJsonTree(List.of("Only ending on the start mark, facing the same way, has to be exact.",
+                    "Save it and do another, or go to Refined to see the corrected numbers.")));
+            Inputs review = inputs("Review", view("review", which, "", pending));
+            Inputs.Field<String> decision = review.s("Action").withDefault("save");
+            awaitInputs(review);
+            if ("restart".equals(decision.get())) continue;
+            if (!"save".equals(decision.get())) return;
+            (one ? set.loop1 : set.loop3).add(rec);
+            save();
+            ThreeWheelLog.add("%s saved (%d of them now)", which, (one ? set.loop1 : set.loop3).size());
+            return;
+        }
+    }
+
+    private void scale() throws InterruptedException, IOException {
+        String notice = "";
+        for (;;) {
+            Inputs prep = inputs("Scale", view("prepare", "SCALE", notice, null));
+            Inputs.Field<String> action = prep.s("Action").withDefault("start");
+            awaitInputs(prep);
+            if (!"start".equals(action.get())) return;
+            List<long[]> legs = new ArrayList<>();
+            for (int i = 1; i <= 6; i++) {
+                String to = i % 2 == 1 ? "the far mark" : "the start mark";
+                long[] leg = runOpMode(new Measure("SCALE", "leg " + i, "Leg " + i + " of 6: move to " + to + ", line up, then click On mark.", set));
+                if (leg == null || Math.abs(leg[0]) + Math.abs(leg[1]) < 200) { notice = "Leg " + i + " didn't move. Start again."; legs = null; break; }
+                legs.add(leg);
+            }
+            if (legs == null) continue;
+            double[] dirs = currentDirs();
+            double tpi = ThreeWheelRefine.ticksPerInchFromLegs(legs, dirs, set.scaleDistance);
+            List<String> checks = new ArrayList<>();
+            for (int i = 0; i < legs.size(); i++) {
+                long[] g = legs.get(i);
+                checks.add(String.format(Locale.ROOT, "Leg %d: %.2f in at this scale (left %+d, right %+d ticks)", i + 1,
+                        Math.abs((g[0] * dirs[0] + g[1] * dirs[1]) / 2.0) / tpi, g[0], g[1]));
+            }
+            checks.add(String.format(Locale.ROOT, "Wheel spec (%.0f mm, %.0f counts): %.1f ticks/in · current TeleOp: %.1f ticks/in",
+                    set.podWheelMm, set.countsPerRev, set.specTicksPerInch(), 1 / current().forwardInPerTick));
+            String summary = String.format(Locale.ROOT, "%.1f ticks/in over 6 legs of %s in", tpi, fmt(set.scaleDistance));
+            ThreeWheelLog.add("SCALE measured: %s", summary);
+            for (String c : checks) ThreeWheelLog.add("  %s", c);
+            JsonObject pending = new JsonObject();
+            pending.addProperty("summary", summary);
+            pending.add("checks", JSON.toJsonTree(checks));
+            Inputs review = inputs("Review", view("review", "SCALE", "", pending));
+            Inputs.Field<String> decision = review.s("Action").withDefault("save");
+            awaitInputs(review);
+            if ("restart".equals(decision.get())) continue;
+            if (!"save".equals(decision.get())) return;
+            set.scaleLegs = legs;
+            save();
+            ThreeWheelLog.add("SCALE saved: %s", summary);
+            return;
+        }
+    }
+
+    private void refined() {
+        ThreeWheelRefine.Params cur = current();
+        double[] dirs = currentDirs();
+        ThreeWheelRefine.Params start = cur.copy();
+        List<String> lines = new ArrayList<>();
+        if (set.scaleLegs != null) {
+            double tpi = ThreeWheelRefine.ticksPerInchFromLegs(set.scaleLegs, dirs, set.scaleDistance);
+            double ratio = cur.strafeInPerTick / cur.forwardInPerTick;
+            start.forwardInPerTick = 1 / tpi;
+            start.strafeInPerTick = ratio / tpi;
+            lines.add(String.format(Locale.ROOT, "Scale: %.1f ticks/in from the marks (spec %.1f, TeleOp now %.1f)", tpi, set.specTicksPerInch(), 1 / cur.forwardInPerTick));
+        }
+        start.leftPodY = set.tapeLeftY; start.rightPodY = set.tapeRightY; start.strafePodX = set.tapeStrafeX;
+        List<List<long[]>> loops = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < set.loop1.size(); i++) { loops.add(set.loop1.get(i)); names.add("Loop 1 #" + (i + 1)); }
+        for (int i = 0; i < set.loop3.size(); i++) { loops.add(set.loop3.get(i)); names.add("Loop 3 #" + (i + 1)); }
+        ThreeWheelRefine.Params ref = start;
+        if (!loops.isEmpty()) {
+            ThreeWheelRefine.Result r = ThreeWheelRefine.solve(loops, names, dirs, start, set.tapeLeftY, set.tapeRightY, set.tapeStrafeX);
+            ref = r.refined;
+            lines.addAll(r.lines);
+        }
+        String dl = enc(dirs[0]), dr = enc(dirs[1]), ds = enc(dirs[2]);
+        result("forwardTicksToInches (now)", cur.forwardInPerTick);
+        result("forwardTicksToInches (refined)", ref.forwardInPerTick);
+        result("strafeTicksToInches (now)", cur.strafeInPerTick);
+        result("strafeTicksToInches (refined)", ref.strafeInPerTick);
+        result("turnTicksToRadians (refined, = forward)", ref.forwardInPerTick);
+        result("pod spacing (now, from TeleOp)", cur.leftPodY - cur.rightPodY);
+        result("pod spacing (refined)", ref.leftPodY - ref.rightPodY);
+        result("leftPodY / rightPodY (refined)", String.format(Locale.ROOT, "%+.4f / %+.4f", ref.leftPodY, ref.rightPodY));
+        result("strafePodX (tape)", ref.strafePodX);
+        String when = new java.text.SimpleDateFormat("yyyy-MM-dd h:mm a", Locale.US).format(new java.util.Date());
+        String stock = "// Pedro Pathing three-wheel localizer, REFINED " + when + " on profile " + profile + " (stock Pedro 2.x)\n" +
+                "public static ThreeWheelConstants localizerConstants = new ThreeWheelConstants()\n" +
+                "        .forwardTicksToInches(" + ref.forwardInPerTick + ")\n" +
+                "        .strafeTicksToInches(" + ref.strafeInPerTick + ")\n" +
+                "        .turnTicksToInches(" + ref.forwardInPerTick + ")\n" +
+                "        .leftPodY(" + r4(ref.leftPodY) + ")\n" +
+                "        .rightPodY(" + r4(ref.rightPodY) + ")\n" +
+                "        .strafePodX(" + r4(ref.strafePodX) + ")\n" +
+                "        .leftEncoder_HardwareMapName(\"" + set.leftName + "\")\n" +
+                "        .rightEncoder_HardwareMapName(\"" + set.rightName + "\")\n" +
+                "        .strafeEncoder_HardwareMapName(\"" + set.strafeName + "\")\n" +
+                "        .leftEncoderDirection(" + dl + ")\n" +
+                "        .rightEncoderDirection(" + dr + ")\n" +
+                "        .strafeEncoderDirection(" + ds + ");";
+        String team = "// This team's Pedro (revhub ThreeWheelConfig), REFINED\n" +
+                "c.leftPodY.set(" + r4(ref.leftPodY) + ");\nc.rightPodY.set(" + r4(ref.rightPodY) + ");\nc.strafePodX.set(" + r4(ref.strafePodX) + ");\n" +
+                "c.forwardTicksToInches.set(" + ref.forwardInPerTick + ");\nc.strafeTicksToInches.set(" + ref.strafeInPerTick + ");\n" +
+                "c.turnTicksToRadians.set(" + ref.forwardInPerTick + ");\n" +
+                "c.leftEncoderDirection.set(" + dl + ");\nc.rightEncoderDirection.set(" + dr + ");\nc.strafeEncoderDirection.set(" + ds + ");";
+        code(Language.JAVA, stock);
+        StringBuilder text = new StringBuilder("Pedro Pathing three-wheel localizer, REFINED from the current TeleOp settings\nMeasured " + when + ", profile " + profile + "\n\n");
+        text.append(String.format(Locale.ROOT, "                     now                    refined%n"));
+        text.append(String.format(Locale.ROOT, "forwardTicksToInches %-22s %s%n", cur.forwardInPerTick, ref.forwardInPerTick));
+        text.append(String.format(Locale.ROOT, "strafeTicksToInches  %-22s %s%n", cur.strafeInPerTick, ref.strafeInPerTick));
+        text.append(String.format(Locale.ROOT, "turnTicksToRadians   %-22s %s%n", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.forwardInPerTick));
+        text.append(String.format(Locale.ROOT, "leftPodY             %-22.4f %.4f%nrightPodY            %-22.4f %.4f%nstrafePodX           %-22.4f %.4f%n%n",
+                cur.leftPodY, ref.leftPodY, cur.rightPodY, ref.rightPodY, cur.strafePodX, ref.strafePodX));
+        for (String l : lines) text.append(l).append("\n");
+        text.append("\n").append(stock).append("\n\n").append(team).append("\n");
+        ThreeWheelLive.saveResults(text.toString());
+        for (String l : lines) ThreeWheelLog.add("REFINED %s", l);
+        ThreeWheelLog.add("REFINED: forward %.10f strafe %.10f spacing %.4f (L %+.4f R %+.4f) strafeX %+.4f",
+                ref.forwardInPerTick, ref.strafeInPerTick, ref.leftPodY - ref.rightPodY, ref.leftPodY, ref.rightPodY, ref.strafePodX);
+    }
+
     // ---------------- page data ----------------
     private String view(String phase, String step, String instruction, JsonObject pending) {
         JsonObject v = new JsonObject();
@@ -347,6 +539,19 @@ public final class ThreeWheel3Tuner extends Procedure {
             if (f != null) s.addProperty("FORWARD", String.format(Locale.ROOT, "L %.1f · R %.1f ticks/in", f.leftTicksPerInch, f.rightTicksPerInch));
             if (st != null) s.addProperty("STRAFE", String.format(Locale.ROOT, "%.1f ticks/in", st.strafeTicksPerInch));
             if (t != null) s.addProperty("TURN", String.format(Locale.ROOT, "spacing %.2f in", t.spacingSpin));
+            s.addProperty("podWheelMm", set.podWheelMm);
+            s.addProperty("countsPerRev", set.countsPerRev);
+            s.addProperty("driveWheelMm", set.driveWheelMm);
+            s.addProperty("scaleDistance", set.scaleDistance);
+            s.addProperty("loopRounds", set.loopRounds);
+            s.addProperty("specTicksPerInch", set.specTicksPerInch());
+            s.addProperty("leftName", set.leftName);
+            s.addProperty("rightName", set.rightName);
+            s.addProperty("strafeName", set.strafeName);
+            if (!set.loop1.isEmpty()) s.addProperty("LOOP1", set.loop1.size() + " saved");
+            if (!set.loop3.isEmpty()) s.addProperty("LOOP3", set.loop3.size() + " saved");
+            if (set.scaleLegs != null) s.addProperty("SCALE", String.format(Locale.ROOT, "%.1f ticks/in",
+                    ThreeWheelRefine.ticksPerInchFromLegs(set.scaleLegs, currentDirs(), set.scaleDistance)));
             v.add("set", s);
         }
         if (pending != null) v.add("pending", pending);
@@ -377,6 +582,7 @@ public final class ThreeWheel3Tuner extends Procedure {
         }
 
         static String title(String step, String leg) {
+            if (step.equals("SCALE")) return "Scale: " + leg;
             String s = step.equals("FORWARD") ? "Forward" : step.equals("STRAFE") ? "Strafe" : "Turn";
             return leg.equals("turn") ? s : s + ": " + (leg.equals("out") ? "out" : "back to start");
         }
@@ -452,5 +658,70 @@ public final class ThreeWheel3Tuner extends Procedure {
         }
 
         private static long[] delta(long[] a, long[] b) { return new long[]{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+    }
+
+    /** Records raw pod counts (from the start mark) for a Refine loop, with live pose at the current settings. */
+    static final class Recorder extends TuningOpMode<List<long[]>> {
+        private final String which;
+        private final Set3 set;
+
+        Recorder(String which, String instruction, Set3 set) {
+            super(which.equals("LOOP1") ? "Loop 1" : "Loop 3", instruction, true);
+            this.which = which;
+            this.set = set;
+        }
+
+        @Override
+        protected List<long[]> runTuningOpMode() {
+            for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+            DcMotorEx[] pods = {hardwareMap.get(DcMotorEx.class, set.leftName), hardwareMap.get(DcMotorEx.class, set.rightName),
+                    hardwareMap.get(DcMotorEx.class, set.strafeName)};
+            ThreeWheelRefine.Params p = current();
+            double[] dirs = currentDirs();
+            waitForStart();
+            long[] start = read(pods), last = new long[3];
+            List<long[]> rec = new ArrayList<>();
+            rec.add(new long[]{0, 0, 0});
+            ThreeWheelLog.add("%s START at the mark · pod counts L%d R%d S%d", which, start[0], start[1], start[2]);
+            long nextLive = 0, nextLog = System.nanoTime() + 1_000_000_000L;
+            while (!isStopRequested() && rec.size() < 30000) {
+                long[] raw = read(pods);
+                if (isStopRequested()) break;    // never use a read that raced with Stop
+                long[] d = {raw[0] - start[0], raw[1] - start[1], raw[2] - start[2]};
+                if (Math.abs(d[0] - last[0]) > 2000 || Math.abs(d[1] - last[1]) > 2000 || Math.abs(d[2] - last[2]) > 2000) continue;
+                if (Math.abs(d[0] - last[0]) + Math.abs(d[1] - last[1]) + Math.abs(d[2] - last[2]) >= 4) { rec.add(d); last = d; }
+                long t = System.nanoTime();
+                if (t - nextLive >= 0) {
+                    double[] pose = ThreeWheelRefine.replay(rec, dirs, p);
+                    JsonObject o = new JsonObject();
+                    o.addProperty("active", true);
+                    o.addProperty("title", which);
+                    o.add("counts", JSON.toJsonTree(d));
+                    o.addProperty("x", pose[0]);
+                    o.addProperty("y", pose[1]);
+                    o.addProperty("heading", Math.toDegrees(pose[2]));
+                    o.addProperty("strafeCalibrated", true);
+                    o.addProperty("fromStart", true);
+                    ThreeWheelLive.publish(o.toString());
+                    nextLive = t + 150_000_000L;
+                }
+                if (t - nextLog >= 0) {
+                    ThreeWheelLog.add("%s SAMPLE · pod travel L%+d R%+d S%+d", which, d[0], d[1], d[2]);
+                    nextLog = t + 1_000_000_000L;
+                }
+            }
+            ThreeWheelLog.add("%s END · last pod travel L%+d R%+d S%+d · %d samples", which, last[0], last[1], last[2], rec.size());
+            ThreeWheelLive.idle();
+            return rec;
+        }
+
+        private static long[] read(DcMotorEx[] pods) {
+            long[] out = new long[3];
+            for (int i = 0; i < 3; i++) {
+                long p = pods[i].getCurrentPosition();
+                out[i] = pods[i].getDirection() == DcMotorSimple.Direction.REVERSE ? -p : p;
+            }
+            return out;
+        }
     }
 }
