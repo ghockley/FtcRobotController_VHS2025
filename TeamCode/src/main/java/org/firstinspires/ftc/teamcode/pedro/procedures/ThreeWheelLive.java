@@ -20,7 +20,6 @@ import fi.iki.elonen.NanoHTTPD;
 public final class ThreeWheelLive {
     static final int PORT = 10159;
     private static Server server;
-    private static volatile String snapshot = "{\"active\":false}";
 
     private ThreeWheelLive() {}
 
@@ -31,19 +30,20 @@ public final class ThreeWheelLive {
             server = new Server();
             server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true);
             RobotLog.ii(ThreeWheelTuner.DIAGNOSTIC_TAG, "Tuner live feed on port %d", PORT);
+        } catch (java.net.BindException e) {
+            server = null;   // another copy of this class already serves the port; the data is shared, so that's fine
         } catch (Exception e) {
             server = null;
             RobotLog.ww(ThreeWheelTuner.DIAGNOSTIC_TAG, "Tuner live feed not started: %s", e.toString());
         }
     }
 
-    static void publish(String json) { snapshot = json; }
+    static void publish(String json) { System.setProperty("team3861.tw3.live", json); }
 
-    private static volatile String lastResults = "No results yet. Finish the 3-step tuner first.";
 
     /** Keeps the latest results for GET /results.txt and writes them to FIRST/team3861 on the Control Hub. */
     static void saveResults(String text) {
-        lastResults = text;
+        System.setProperty("team3861.tw3.results", text);
         try {
             java.io.File dir = new java.io.File(org.firstinspires.ftc.robotcore.internal.system.AppUtil.FIRST_FOLDER, "team3861");
             if (!dir.isDirectory()) dir.mkdirs();
@@ -57,7 +57,7 @@ public final class ThreeWheelLive {
         }
     }
 
-    static void idle() { snapshot = "{\"active\":false}"; }
+    static void idle() { System.setProperty("team3861.tw3.live", "{\"active\":false}"); }
 
     /** Releases the AutoTune server's current page connection, if any. Returns what happened. */
     static synchronized String releaseStaleConnection() {
@@ -101,9 +101,9 @@ public final class ThreeWheelLive {
             Response r;
             String uri = session.getUri();
             if ("/live".equals(uri)) {
-                r = newFixedLengthResponse(Response.Status.OK, "application/json", snapshot);
+                r = newFixedLengthResponse(Response.Status.OK, "application/json", System.getProperty("team3861.tw3.live", "{\"active\":false}"));
             } else if ("/results.txt".equals(uri)) {
-                r = newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", lastResults);
+                r = newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", System.getProperty("team3861.tw3.results", "No results yet. Finish the 3-step tuner first."));
                 r.addHeader("Content-Disposition", "attachment; filename=\"pedro-three-wheel.txt\"");
             } else if ("/release".equals(uri) && session.getMethod() == Method.POST) {
                 r = newFixedLengthResponse(Response.Status.OK, "application/json",

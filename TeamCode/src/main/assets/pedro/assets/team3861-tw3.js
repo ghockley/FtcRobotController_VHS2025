@@ -170,6 +170,49 @@
         const label = labels[page.step] || page.step;
         const dist = page.set?.distance ?? 48, turns = page.set?.turns ?? 3;
         const note = (t) => { if (t) box.append(el("p", "three-wheel-status", t)); };
+        if (page.phase === "setup") {
+            box.append(el("h2", "", "Setup"));
+            note(page.instruction);
+            const fields = request?.inputs?.fields || [];
+            const byName = (start) => fields.find((f) => f.name.startsWith(start));
+            const rows = [
+                ["Encoders (motor port names)", [["Left pod encoder", "Left"], ["Right pod encoder", "Right"], ["Strafe pod encoder", "Strafe"]]],
+                ["Moves", [["Push distance", "Push distance (in)"], ["Turns for the turn step", "Turns"]]],
+                ["Your tape (inches from robot center)", [["Left pod Y", "Left pod Y (+ left)"], ["Right pod Y", "Right pod Y (- right)"], ["Strafe pod X", "Strafe pod X (- behind)"]]],
+            ];
+            const form = el("form", "tw3-setup");
+            const inputs = [];
+            for (const [title, items] of rows) {
+                const row = el("fieldset", "tw3-setup-row");
+                row.append(el("legend", "", title));
+                for (const [start, short] of items) {
+                    const f = byName(start);
+                    if (!f) continue;
+                    const lab = el("label", "", short);
+                    const inp = document.createElement("input");
+                    inp.type = f.type === "STRING" ? "text" : "number";
+                    if (inp.type === "number") inp.step = "any";
+                    inp.value = f.defaultValue ?? "";
+                    inp.required = true;
+                    inputs.push([f, inp]);
+                    lab.append(inp);
+                    row.append(lab);
+                }
+                form.append(row);
+            }
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                const answer = {};
+                for (const [f, inp] of inputs) answer[f.id] = f.type === "STRING" ? inp.value.trim() : Number(inp.value);
+                send("inputs", answer);
+            });
+            const go = el("button", "three-wheel-primary", "Continue");
+            go.type = "submit";
+            form.append(go);
+            box.append(form);
+            box.append(actions);
+            return box;
+        }
         if (page.phase === "steps") {
             box.append(el("h2", "", "Next: " + label));
             note(page.instruction);
@@ -262,7 +305,7 @@
         h.append(button("Tune menu", () => location.assign("/")));
         header.append(h);
         deck.append(header, cards());
-        const native = page.phase === "setup" || page.phase === "complete";
+        const native = page.phase === "complete";
         root.classList.toggle("three-wheel-native-hidden", !native);
         const w = el("div", "three-wheel-work");
         w.append(work(), diagram(page.phase === "prepare" && page.step !== "TURN"));

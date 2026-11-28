@@ -222,3 +222,12 @@
     .three-wheel-variables { grid-column: auto; }
 }
 .tw3-turn-note { grid-area: 3 / 2; color: #495976; }
+
+/* 3-step tuner: compact Setup, and the page always scrolls (user, Nov 27: Setup ran off the screen). */
+html, body { overflow-y: auto !important; height: auto !important; }
+.tw3-setup { display: grid; gap: .6rem; }
+.tw3-setup-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem .8rem; margin: 0; padding: .5rem .7rem .7rem; border: 1px solid var(--tw-line, #b9c6d8); border-radius: .5rem; }
+.tw3-setup-row legend { padding: 0 .3rem; font-weight: 600; }
+.tw3-setup-row label { display: grid; gap: .2rem; font-size: .9rem; }
+.tw3-setup-row input { padding: .35rem .45rem; font: 1rem ui-monospace, monospace; }
+.tw3-setup .three-wheel-primary { justify-self: start; padding: .5rem 1.4rem; }
