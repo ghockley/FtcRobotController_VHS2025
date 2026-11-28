@@ -99,10 +99,10 @@
         sending = false;
         request = packet;
         if (packet.type === "confirm") {
-            if (autoStart) {           // the way back starts by itself after Out
+            if (autoStart) {           // one Start: the robot's own ready screen is answered for you (and the way back starts by itself after Out)
                 autoStart = false;
                 send("confirm");
-                page = { ...page, phase: "measuring", leg: "back", title: packet.title };
+                page = { ...page, phase: "measuring", leg: / out$/.test(packet.title || "") ? "out" : /back to start$/.test(packet.title || "") ? "back" : "turn", title: packet.title };
             } else {
                 page = { ...page, phase: "confirm", title: packet.title, message: packet.message };
             }
@@ -168,11 +168,11 @@
             note(page.instruction);
             if (page.step === "TURN") {
                 box.append(el("p", "", `Turn the robot ${turns} full turns counterclockwise, stop on your mark, then click Stop.`));
-                actions.append(button("Start", () => submit("start"), true));
+                actions.append(button("Start", () => { autoStart = true; submit("start"); }, true));
             } else {
                 box.append(el("p", "", `Pick which way "out" is. Press Start, move ${dist} in out and click Out, then move back to the start mark and click Back.`));
                 box.append(picker());
-                actions.append(button("Start", () => submit("start", { Direction: direction }), true));
+                actions.append(button("Start", () => { autoStart = true; submit("start", { Direction: direction }); }, true));
             }
             actions.append(button("Choose another step", () => submit("back", { Direction: direction })));
         } else if (page.phase === "confirm") {
