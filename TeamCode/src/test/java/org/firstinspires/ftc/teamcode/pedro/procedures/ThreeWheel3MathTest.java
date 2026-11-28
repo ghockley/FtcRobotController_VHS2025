@@ -46,4 +46,21 @@ public class ThreeWheel3MathTest {
         assertEquals(TS, t.strafePodX, 1e-9);
         assertTrue(Math.abs(t.headingWithTapeDegrees - 360) < 36);     // the turn count check passes
     }
+
+    @Test public void roundTripsBetweenLinesGiveScaleAndDirections() {
+        // 3 round trips between lines 96 in apart, first leg backward (picker Backward); BetaBot counts go up backward
+        java.util.List<long[]> legs = new java.util.ArrayList<>();
+        double tpi = 504.2;
+        double[] hit = {96.05, -95.96, 96.03, -96.02, 95.97, -96.06};   // clicking within 1/16 in of each line
+        for (double d : hit) legs.add(new long[]{Math.round(d * tpi), Math.round(d * tpi * 1.0005), Math.round(d * 2)});
+        ThreeWheel3Math.Push f = ThreeWheel3Math.forwardMarks(legs, 96, -1);
+        assertEquals(tpi, (f.leftTicksPerInch + f.rightTicksPerInch) / 2, 0.4);
+        assertEquals(-1, f.leftDirection, 0);
+        assertEquals(-1, f.rightDirection, 0);
+        java.util.List<long[]> side = new java.util.ArrayList<>();
+        for (double d : hit) side.add(new long[]{Math.round(d * 3), Math.round(-d * 2), Math.round(-d * 507.1)});
+        ThreeWheel3Math.Push s = ThreeWheel3Math.strafeMarks(side, 96, 1, f);   // first leg left, strafe counts down going left
+        assertEquals(507.1, s.strafeTicksPerInch, 0.4);
+        assertEquals(-1, s.strafeDirection, 0);
+    }
 }

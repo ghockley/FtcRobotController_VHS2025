@@ -17,7 +17,7 @@
 
     const rows = [
         ["Calibrate", { SETUP: "Setup", FORWARD: "Forward", STRAFE: "Strafe", TURN: "Turn", RESULTS: "Results" }],
-        ["Refine", { LOOP3: "Loop 3: fwd · 90 · strafe", SCALE: "Scale: marks", REFINED: "Refined" }],
+        ["Refine (optional)", { LOOP3: "Loop 3: fwd · 90 · strafe", REFINED: "Refined" }],
     ];
     const labels = Object.assign({}, rows[0][1], rows[1][1]);
     let page, request, socket, sending = false, direction = "normal", autoStart = false;
@@ -64,7 +64,7 @@
     // ---- packets ----
     const legOf = (name) => {
         const n = name || "";
-        if (/^Scale: leg (\d)/.test(n)) return "scale" + n.match(/leg (\d)/)[1];
+        if (/^(Forward|Strafe|Scale): leg \d+/.test(n)) return "mark" + n.match(/leg (\d+)/)[1] + "/" + ((n.match(/of (\d+)/) || [0, 6])[1]);
         if (/^Loop [13]$/.test(n)) return "loop";
         return / out$/.test(n) ? "out" : /back to start$/.test(n) ? "back" : "turn";
     };
@@ -135,9 +135,9 @@
     function cards() {
         const s = page.set || {};
         const done = { SETUP: !!page.set };
-        for (const k of ["FORWARD", "STRAFE", "TURN", "LOOP3", "SCALE"]) done[k] = !!s[k];
+        for (const k of ["FORWARD", "STRAFE", "TURN", "LOOP3"]) done[k] = !!s[k];
         const needs = { STRAFE: done.FORWARD ? "" : "Needs Forward", TURN: done.FORWARD && done.STRAFE ? "" : "Needs Forward and Strafe",
-            RESULTS: done.TURN ? "" : "Needs all three", REFINED: done.TURN || done.LOOP3 || done.SCALE ? "" : "Needs Turn, Loop 3 or Scale" };
+            RESULTS: done.FORWARD && done.STRAFE ? "" : "Needs Forward and Strafe", REFINED: done.FORWARD || done.TURN || done.LOOP3 ? "" : "Needs a measurement" };
         const box = el("div", "tw3-rows");
         for (const [rowName, items] of rows) {
             const row = el("div", "tw3-row");
@@ -150,7 +150,7 @@
                 card.dataset.state = current ? "current" : done[key] ? "saved" : "ready";
                 card.disabled = page.phase !== "steps" || !!needs[key];
                 card.append(el("small", "three-wheel-step-status", current ? "Current step" : done[key] ? "Saved" : needs[key] || "Ready"));
-                const value = key === "SETUP" ? (page.set ? `${page.set.distance} in · ${page.set.turns} turns` : "") : s[key];
+                const value = key === "SETUP" ? (page.set ? `lines ${page.set.distance} in · ${page.set.turns} turns` : "") : s[key];
                 if (value) card.append(el("span", "three-wheel-step-value", value));
                 nav.append(card);
             }
@@ -246,9 +246,9 @@
                 box.append(b);
             }
         }
-        if (page.step === "TURN" || page.step === "LOOP1" || page.step === "LOOP3") {
-            const note = el("div", "tw3-spec", page.step === "TURN" ? `⟲ ${s.turns ?? 3} turns counterclockwise`
-                : page.step === "LOOP1" ? "⟲ fwd ~48 · turn ~180 · fwd back · turn ~180" : "fwd ~48 · turn ~90 · strafe back · turn back");
+        if (page.step === "TURN" || page.step === "LOOP3") {
+            const note = el("div", "tw3-spec", page.step === "TURN" ? `⟲ ${s.turns ?? 3} turns counterclockwise (checks your tape spacing)`
+                : "fwd ~48 · turn ~90 · strafe back · turn back");
             note.style.left = cx - 150 + "px";
             note.style.top = cy - half - 30 + "px";
             note.style.width = "300px";
@@ -273,7 +273,7 @@
             const form = el("form", "tw3-setup");
             const row = el("fieldset", "tw3-setup-row");
             row.append(el("legend", "", "Moves"));
-            for (const [start, short] of [["Push distance", "Push distance (in)"], ["Turns for the turn step", "Turns"], ["Scale marks distance", "Scale marks (in)"], ["Loop 1 rounds", "Loop 1 rounds"]]) {
+            for (const [start, short] of [["Line distance", "Line distance (in)"], ["Forward round trips", "Forward round trips"], ["Strafe round trips", "Strafe round trips"], ["Turns for the turn step", "Turns"]]) {
                 const f = (request?.inputs?.fields || []).find((x) => x.name.startsWith(start));
                 if (!f) continue;
                 const lab = el("label", "", short), inp = document.createElement("input");
@@ -304,18 +304,13 @@
             if (page.step === "TURN") {
                 p(`Turn the robot ${turns} full turns counterclockwise, stop on your mark, then click Stop.`);
                 actions.append(start({}));
-            } else if (page.step === "LOOP1") {
-                p(`Put the robot in the start mark (tape "L" corner). Start, then: forward ~48 in, turn ~180, forward back, turn ~180. Repeat ${s.loopRounds ?? 2} times. End in the start mark facing the way you started, then click Stop.`);
-                p("Only the start mark has to be exact; the distances and turns can be rough.");
-                actions.append(start({}));
             } else if (page.step === "LOOP3") {
                 p('Put the robot in the start mark. Start, then: forward ~48 in, turn ~90 left, strafe back to the start, turn back ~90. End in the start mark facing the way you started, then click Stop.');
                 actions.append(start({}));
-            } else if (page.step === "SCALE") {
-                p(`Two lines ${s.scaleDistance ?? 96} in apart. Line up the same point on the robot (e.g. its front edge) with the start line. Start, push to the far line and click On mark, push back and click On mark: 3 round trips, 6 clicks. Sliding on the way doesn't matter; only where it sits when you click.`);
-                actions.append(start({}));
             } else {
-                p(`Pick which way "out" is with the arrows on the drawing. Start, move ${dist} in out and click Out, then move back to the start mark and click Back.`);
+                const trips = page.step === "STRAFE" ? s.strafeTrips ?? 2 : s.forwardTrips ?? 3;
+                p(`Two lines ${dist} in apart. Pick which way "out" is with the arrows on the drawing. Line up the same point on the robot (${page.step === "STRAFE" ? "a side edge" : "the front edge"}) with the start line. Start, push to the far line and click On mark, push back and click On mark: ${trips} round trips, ${2 * trips} clicks.`);
+                p("Sliding back and forth on the way doesn't matter; only where the robot sits when you click.");
                 actions.append(start({ Direction: direction }));
             }
             actions.append(button("Choose another step", () => submit("back", { Direction: direction })));
@@ -333,10 +328,10 @@
             } else if (leg === "back") {
                 box.append(el("h2", "", `${label}: move back to the start mark`));
                 actions.append(button("Back", () => send("stopOpMode"), true));
-            } else if (leg.startsWith("scale")) {
-                const n = Number(leg.slice(5));
-                box.append(el("h2", "", `Scale leg ${n} of 6: move to the ${n % 2 ? "far" : "start"} line`));
-                actions.append(button("On mark", () => { if (n < 6) autoStart = true; send("stopOpMode"); }, true));
+            } else if (leg.startsWith("mark")) {
+                const [n, total] = leg.slice(4).split("/").map(Number);
+                box.append(el("h2", "", `${label} leg ${n} of ${total}: move to the ${n % 2 ? "far" : "start"} line`));
+                actions.append(button("On mark", () => { if (n < total) autoStart = true; send("stopOpMode"); }, true));
             } else if (leg === "loop") {
                 box.append(el("h2", "", `${label}: drive the loop, end in the start mark`));
                 p("The live numbers below are from the start mark at the current settings: they should read near 0, 0, 0° when you're back.");

@@ -48,7 +48,8 @@ public final class ThreeWheel3Tuner extends Procedure {
         // Refine (user, Nov 27): wheel sizes for the spec check, and the loop recordings (raw counts from the start mark)
         double podWheelMm = 32, countsPerRev = 2000, driveWheelMm = 104, scaleDistance = 96, loopRounds = 2;
         List<List<long[]>> loop1 = new ArrayList<>(), loop3 = new ArrayList<>();
-        List<long[]> scaleLegs;
+        List<long[]> scaleLegs, forwardLegs, strafeLegs;
+        double forwardTrips = 3, strafeTrips = 2;
 
         double specTicksPerInch() { return countsPerRev / (Math.PI * podWheelMm / 25.4); }
         double turnsDone;
@@ -65,12 +66,16 @@ public final class ThreeWheel3Tuner extends Procedure {
         }
 
         ThreeWheel3Math.Push forward() {
+            if (forwardLegs != null) return ThreeWheel3Math.forwardMarks(forwardLegs, distance, forwardSign);
             return forwardOut == null ? null : ThreeWheel3Math.forward(new ThreeWheel3Math.Legs(forwardOut, forwardBack), distance, forwardSign);
         }
 
         ThreeWheel3Math.Push strafe() {
+            if (strafeLegs != null) return ThreeWheel3Math.strafeMarks(strafeLegs, distance, strafeSign, forward());
             return strafeOut == null ? null : ThreeWheel3Math.strafe(new ThreeWheel3Math.Legs(strafeOut, strafeBack), distance, strafeSign, forward());
         }
+
+        boolean marks() { return forwardLegs != null; }
 
         ThreeWheel3Math.Turn turn() {
             ThreeWheel3Math.Push f = forward(), s = strafe();
@@ -122,7 +127,9 @@ public final class ThreeWheel3Tuner extends Procedure {
         Inputs.Field<String> l = in.s("Left pod encoder (motor port name)").withDefault(d.leftName);
         Inputs.Field<String> r = in.s("Right pod encoder (motor port name)").withDefault(d.rightName);
         Inputs.Field<String> s = in.s("Strafe pod encoder (motor port name)").withDefault(d.strafeName);
-        Inputs.Field<Double> dist = in.d("Push distance (inches)").withDefault(d.distance);
+        Inputs.Field<Double> dist = in.d("Line distance (inches)").withDefault(d.distance);
+        Inputs.Field<Double> fTrips = in.d("Forward round trips").withDefault(d.forwardTrips);
+        Inputs.Field<Double> sTrips = in.d("Strafe round trips").withDefault(d.strafeTrips);
         Inputs.Field<Double> turns = in.d("Turns for the turn step").withDefault(d.turns);
         Inputs.Field<Double> ly = in.d("Left pod Y, tape (inches, + = left of center)").withDefault(d.tapeLeftY);
         Inputs.Field<Double> ry = in.d("Right pod Y, tape (inches, - = right of center)").withDefault(d.tapeRightY);
@@ -130,8 +137,6 @@ public final class ThreeWheel3Tuner extends Procedure {
         Inputs.Field<Double> podMm = in.d("Pod wheel diameter (mm)").withDefault(d.podWheelMm);
         Inputs.Field<Double> cpr = in.d("Encoder counts per turn").withDefault(d.countsPerRev);
         Inputs.Field<Double> driveMm = in.d("Drive wheel diameter (mm)").withDefault(d.driveWheelMm);
-        Inputs.Field<Double> scaleD = in.d("Scale marks distance (inches)").withDefault(d.scaleDistance);
-        Inputs.Field<Double> rounds = in.d("Loop 1 rounds").withDefault(d.loopRounds);
         awaitInputs(in);
         Set3 n = new Set3();
         n.profile = profile;
@@ -143,11 +148,11 @@ public final class ThreeWheel3Tuner extends Procedure {
         n.podWheelMm = podMm.get() > 0 ? podMm.get() : 32;
         n.countsPerRev = cpr.get() > 0 ? cpr.get() : 2000;
         n.driveWheelMm = driveMm.get() > 0 ? driveMm.get() : 104;
-        n.scaleDistance = scaleD.get() > 0 ? scaleD.get() : 96;
-        n.loopRounds = rounds.get() > 0 ? rounds.get() : 2;
+        n.forwardTrips = Math.max(1, Math.rint(fTrips.get()));
+        n.strafeTrips = Math.max(1, Math.rint(sTrips.get()));
         if (n.sameSetup(set)) {   // keep the set; the wheel sizes, mark distance and rounds just update it
             set.podWheelMm = n.podWheelMm; set.countsPerRev = n.countsPerRev; set.driveWheelMm = n.driveWheelMm;
-            set.scaleDistance = n.scaleDistance; set.loopRounds = n.loopRounds;
+            set.forwardTrips = n.forwardTrips; set.strafeTrips = n.strafeTrips;
             save();
         } else {
             sets.add(0, n);
@@ -170,7 +175,7 @@ public final class ThreeWheel3Tuner extends Procedure {
     private void steps() throws InterruptedException, IOException {
         String notice = "";
         for (;;) {
-            String next = set.forwardOut == null ? "FORWARD" : set.strafeOut == null ? "STRAFE" : set.turnCounts == null ? "TURN" : "RESULTS";
+            String next = set.forward() == null ? "FORWARD" : set.strafe() == null ? "STRAFE" : set.turnCounts == null ? "TURN" : "RESULTS";
             Inputs menu = inputs("Three Wheel Tuner (3 steps)", view("steps", next, notice, null));
             Inputs.Field<String> action = menu.s("Action").withDefault(next);
             awaitInputs(menu);
@@ -179,19 +184,18 @@ public final class ThreeWheel3Tuner extends Procedure {
                 case "SETUP": setup(); break;
                 case "FORWARD": push(true); break;
                 case "STRAFE":
-                    if (set.forwardOut == null) { notice = "Do Forward first: Strafe uses it."; break; }
+                    if (set.forward() == null) { notice = "Do Forward first: Strafe uses it."; break; }
                     push(false); break;
                 case "TURN":
-                    if (set.forwardOut == null || set.strafeOut == null) { notice = "Do Forward and Strafe first: the turn uses both."; break; }
+                    if (set.forward() == null || set.strafe() == null) { notice = "Do Forward and Strafe first: the turn uses both."; break; }
                     turn(); break;
                 case "RESULTS":
-                    if (set.forward() == null || set.strafe() == null || set.turnCounts == null) { notice = "Finish Forward, Strafe and Turn first."; break; }
+                    if (set.forward() == null || set.strafe() == null) { notice = "Finish Forward and Strafe first."; break; }
                     results();
                     return;
                 case "LOOP3": loop("LOOP3"); break;
-                case "SCALE": scale(); break;
                 case "REFINED":
-                    if (set.loop3.isEmpty() && set.scaleLegs == null && set.turnCounts == null) { notice = "Do Turn, Loop 3 or Scale first."; break; }
+                    if (set.loop3.isEmpty() && set.forward() == null && set.turnCounts == null) { notice = "Do Forward, Turn or Loop 3 first."; break; }
                     results();
                     return;
                 default: notice = "Choose a step.";
@@ -211,17 +215,24 @@ public final class ThreeWheel3Tuner extends Procedure {
             if (!"start".equals(action.get())) return;
             int sign = "reverse".equals(dir.get()) ? -1 : 1;
             String way = forward ? (sign > 0 ? "forward" : "backward") : (sign > 0 ? "left" : "right");
-            long[] out = runOpMode(new Measure(step, "out", "Move " + way + " " + fmt(set.distance) + " in, then click Out.", set));
-            if (out == null || maxAbs(out) < 50) { notice = "No movement on the way out. Start again."; ThreeWheelLog.add("%s: no movement on the way out", step); continue; }
-            long[] back = runOpMode(new Measure(step, "back", "Move back to the start mark, then click Back.", set));
-            if (back == null || maxAbs(back) < 50) { notice = "No movement on the way back. Start again."; ThreeWheelLog.add("%s: no movement on the way back", step); continue; }
-            ThreeWheel3Math.Push p = forward ? ThreeWheel3Math.forward(new ThreeWheel3Math.Legs(out, back), set.distance, sign)
-                    : ThreeWheel3Math.strafe(new ThreeWheel3Math.Legs(out, back), set.distance, sign, set.forward());
+            int legsN = (int) (2 * (forward ? set.forwardTrips : set.strafeTrips));
+            List<long[]> legs = new ArrayList<>();
+            for (int i = 1; i <= legsN; i++) {
+                String how = i == 1 ? "Move " + way + " to the far line, line up, then click On mark."
+                        : "Move to the " + (i % 2 == 1 ? "far" : "start") + " line, line up, then click On mark.";
+                long[] leg = runOpMode(new Measure(step, "leg " + i + " of " + legsN, how, set));
+                if (leg == null || maxAbs(leg) < 50) { notice = "Leg " + i + " didn't move. Start again."; ThreeWheelLog.add("%s: leg %d didn't move", step, i); legs = null; break; }
+                legs.add(leg);
+            }
+            if (legs == null) continue;
+            ThreeWheel3Math.Push p = forward ? ThreeWheel3Math.forwardMarks(legs, set.distance, sign)
+                    : ThreeWheel3Math.strafeMarks(legs, set.distance, sign, set.forward());
             String summary = forward
                     ? String.format(Locale.ROOT, "L %.1f · R %.1f ticks/in", p.leftTicksPerInch, p.rightTicksPerInch)
                     : String.format(Locale.ROOT, "%.1f ticks/in", p.strafeTicksPerInch);
-            ThreeWheelLog.add("%s measured (%s first): out L%+d R%+d S%+d, back L%+d R%+d S%+d · %s", step, way,
-                    out[0], out[1], out[2], back[0], back[1], back[2], summary);
+            StringBuilder legText = new StringBuilder();
+            for (long[] g : legs) legText.append(String.format(Locale.ROOT, " [L%+d R%+d S%+d]", g[0], g[1], g[2]));
+            ThreeWheelLog.add("%s measured (%s first, %d legs of %s in):%s · %s", step, way, legs.size(), fmt(set.distance), legText, summary);
             for (String c : p.checks) ThreeWheelLog.add("  %s", c);
             JsonObject pending = new JsonObject();
             pending.addProperty("summary", summary);
@@ -231,8 +242,8 @@ public final class ThreeWheel3Tuner extends Procedure {
             awaitInputs(review);
             if ("restart".equals(decision.get())) { notice = ""; continue; }
             if (!"save".equals(decision.get())) return;
-            if (forward) { set.forwardOut = out; set.forwardBack = back; set.forwardSign = sign; set.turnCounts = null; }
-            else { set.strafeOut = out; set.strafeBack = back; set.strafeSign = sign; set.turnCounts = null; }
+            if (forward) { set.forwardLegs = legs; set.forwardSign = sign; }
+            else { set.strafeLegs = legs; set.strafeSign = sign; }
             save();
             ThreeWheelLog.add("%s saved: %s", step, summary);
             return;
@@ -385,36 +396,44 @@ public final class ThreeWheel3Tuner extends Procedure {
         ThreeWheel3Math.Push f = set.forward(), s = set.strafe();
         b.dirs = f != null && s != null ? new double[]{f.leftDirection, f.rightDirection, s.strafeDirection} : currentDirs();
         double tapeSpacing = set.tapeLeftY - set.tapeRightY;
-        Double spinTpi = null, scaleTpi = null;
+        Double spinTpi = null, marksTpi = null;
         if (set.turnCounts != null && set.turnsDone > 0) {
             spinTpi = Math.abs(set.turnCounts[1] * b.dirs[1] - set.turnCounts[0] * b.dirs[0]) / (2 * Math.PI * set.turnsDone * tapeSpacing);
         }
-        if (set.scaleLegs != null) scaleTpi = ThreeWheelRefine.ticksPerInchFromLegs(set.scaleLegs, b.dirs, set.scaleDistance);
-        double tpi = scaleTpi != null ? scaleTpi : spinTpi != null ? spinTpi : 1 / cur.forwardInPerTick;
-        b.scaleSource = scaleTpi != null ? "Scale marks" : spinTpi != null ? "Turn spin with your tape spacing" : "TeleOp (nothing measured)";
+        if (set.marks() && f != null) marksTpi = (f.leftTicksPerInch + f.rightTicksPerInch) / 2;
+        double tpi = marksTpi != null ? marksTpi : spinTpi != null ? spinTpi : 1 / cur.forwardInPerTick;
+        b.scaleSource = marksTpi != null ? "Forward between your lines" : spinTpi != null ? "Turn spin with your tape spacing" : "TeleOp (nothing measured)";
         b.lines.add(String.format(Locale.ROOT, "Forward ticks/in %.1f, from %s", tpi, b.scaleSource));
-        b.lines.add(String.format(Locale.ROOT, "  wheel spec (%.0f mm, %.0f counts) %.1f · spin + tape %s · Scale %s · pushes %s · TeleOp now %.1f",
+        b.lines.add(String.format(Locale.ROOT, "  wheel spec (%.0f mm, %.0f counts) %.1f · lines %s · spin + tape %s · TeleOp now %.1f",
                 set.podWheelMm, set.countsPerRev, set.specTicksPerInch(),
-                spinTpi == null ? "—" : String.format(Locale.ROOT, "%.1f", spinTpi),
-                scaleTpi == null ? "—" : String.format(Locale.ROOT, "%.1f", scaleTpi),
-                f == null ? "—" : String.format(Locale.ROOT, "%.1f/%.1f", f.leftTicksPerInch, f.rightTicksPerInch), 1 / cur.forwardInPerTick));
-        if (spinTpi != null && scaleTpi != null) {
-            b.lines.add(String.format(Locale.ROOT, "  Scale and spin+tape agree within %.2f%%%s", ThreeWheel3Math.percent(spinTpi, scaleTpi),
-                    ThreeWheel3Math.percent(spinTpi, scaleTpi) > 0.5 ? " (more than 0.5%: re-check the tape spacing or the mark distance)" : ""));
+                marksTpi == null ? "—" : String.format(Locale.ROOT, "%.1f", marksTpi),
+                spinTpi == null ? "—" : String.format(Locale.ROOT, "%.1f", spinTpi), 1 / cur.forwardInPerTick));
+        if (spinTpi != null && marksTpi != null) {
+            double d = ThreeWheel3Math.percent(spinTpi, marksTpi);
+            b.lines.add(String.format(Locale.ROOT, "  Turn check: spin + tape and the lines agree within %.2f%%%s", d,
+                    d > 0.5 ? " (over 0.5%: re-check the tape spacing, the line distance, or redo the turn)" : ""));
         }
         double strafeTpi = s != null ? s.strafeTicksPerInch : 1 / cur.strafeInPerTick;
         ThreeWheelRefine.Params p = new ThreeWheelRefine.Params(1 / tpi, 1 / strafeTpi, set.tapeLeftY, set.tapeRightY, set.tapeStrafeX);
+        boolean strafeFromLines = set.strafeLegs != null;
+        b.lines.add(String.format(Locale.ROOT, "Strafe ticks/in %.1f, from %s", strafeTpi,
+                strafeFromLines ? "Strafe between your lines" : s != null ? "your strafe push" : "TeleOp"));
         if (!set.loop3.isEmpty()) {
-            List<List<long[]>> loops = new ArrayList<>(set.loop3);
-            List<String> names = new ArrayList<>();
-            for (int i = 0; i < loops.size(); i++) names.add("Loop 3 #" + (i + 1));
-            ThreeWheelRefine.Result r = ThreeWheelRefine.solve(loops, names, b.dirs, p, set.tapeLeftY, set.tapeRightY, set.tapeStrafeX);
-            p.strafeInPerTick = r.refined.strafeInPerTick;
-            b.lines.add(String.format(Locale.ROOT, "Strafe ticks/in %.1f, from Loop 3 (your strafe push said %s)", 1 / p.strafeInPerTick,
-                    s == null ? "—" : String.format(Locale.ROOT, "%.1f", s.strafeTicksPerInch)));
-            b.lines.addAll(r.lines);
-        } else {
-            b.lines.add(String.format(Locale.ROOT, "Strafe ticks/in %.1f, from %s", strafeTpi, s != null ? "your strafe push" : "TeleOp"));
+            if (strafeFromLines) {   // Loop 3 is a check: how well the chosen numbers close each loop
+                for (int i = 0; i < set.loop3.size(); i++) {
+                    double[] miss = ThreeWheelRefine.closure(set.loop3.get(i), b.dirs, p);
+                    b.lines.add(String.format(Locale.ROOT, "  Loop 3 #%d check: ends %.2f in, %.1f° from the start with these numbers",
+                            i + 1, Math.hypot(miss[0], miss[1]), Math.toDegrees(miss[2] / 48)));
+                }
+            } else {
+                List<List<long[]>> loops = new ArrayList<>(set.loop3);
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < loops.size(); i++) names.add("Loop 3 #" + (i + 1));
+                ThreeWheelRefine.Result r = ThreeWheelRefine.solve(loops, names, b.dirs, p, set.tapeLeftY, set.tapeRightY, set.tapeStrafeX);
+                p.strafeInPerTick = r.refined.strafeInPerTick;
+                b.lines.add(String.format(Locale.ROOT, "Strafe ticks/in %.1f, from Loop 3", 1 / p.strafeInPerTick));
+                b.lines.addAll(r.lines);
+            }
         }
         b.lines.add(String.format(Locale.ROOT, "Pod positions from your tape: L %+.4f  R %+.4f  strafe X %+.4f in", set.tapeLeftY, set.tapeRightY, set.tapeStrafeX));
         b.p = p;
@@ -520,8 +539,8 @@ public final class ThreeWheel3Tuner extends Procedure {
             s.addProperty("rightName", set.rightName);
             s.addProperty("strafeName", set.strafeName);
             if (!set.loop3.isEmpty()) s.addProperty("LOOP3", set.loop3.size() + " saved");
-            if (set.scaleLegs != null) s.addProperty("SCALE", String.format(Locale.ROOT, "%.1f ticks/in",
-                    ThreeWheelRefine.ticksPerInchFromLegs(set.scaleLegs, currentDirs(), set.scaleDistance)));
+            s.addProperty("forwardTrips", set.forwardTrips);
+            s.addProperty("strafeTrips", set.strafeTrips);
             v.add("set", s);
         }
         if (pending != null) v.add("pending", pending);
@@ -553,6 +572,7 @@ public final class ThreeWheel3Tuner extends Procedure {
 
         static String title(String step, String leg) {
             if (step.equals("SCALE")) return "Scale: " + leg;
+            if (leg.startsWith("leg ")) return (step.equals("FORWARD") ? "Forward" : "Strafe") + ": " + leg;
             String s = step.equals("FORWARD") ? "Forward" : step.equals("STRAFE") ? "Strafe" : "Turn";
             return leg.equals("turn") ? s : s + ": " + (leg.equals("out") ? "out" : "back to start");
         }

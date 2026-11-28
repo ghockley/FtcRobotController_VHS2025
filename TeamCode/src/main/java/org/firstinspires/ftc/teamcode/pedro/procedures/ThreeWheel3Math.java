@@ -71,6 +71,62 @@ final class ThreeWheel3Math {
         return p;
     }
 
+    /**
+     * Forward between two measured lines, several round trips, clicking on each line (user, Nov 27). Only where the
+     * robot sits at each click counts, so sliding on the way doesn't matter; more legs average out how well each
+     * line was hit. directionSign = +1 if the first leg went forward, -1 if backward.
+     */
+    static Push forwardMarks(List<long[]> legs, double distance, int directionSign) {
+        Push p = new Push();
+        double sl = 0, sr = 0, netL = 0, netR = 0, maxSide = 0;
+        for (long[] g : legs) { sl += Math.abs(g[0]); sr += Math.abs(g[1]); netL += g[0]; netR += g[1]; }
+        int n = legs.size();
+        p.leftTicksPerInch = sl / (n * distance);
+        p.rightTicksPerInch = sr / (n * distance);
+        p.leftDirection = Math.signum(legs.get(0)[0]) * directionSign >= 0 ? 1 : -1;
+        p.rightDirection = Math.signum(legs.get(0)[1]) * directionSign >= 0 ? 1 : -1;
+        double tpi = (p.leftTicksPerInch + p.rightTicksPerInch) / 2;
+        p.leftReturnInches = netL / p.leftTicksPerInch;
+        p.rightReturnInches = netR / p.rightTicksPerInch;
+        double lo = Double.MAX_VALUE, hi = 0;
+        StringBuilder each = new StringBuilder();
+        for (long[] g : legs) {
+            double len = (Math.abs(g[0]) + Math.abs(g[1])) / 2.0 / tpi;
+            lo = Math.min(lo, len); hi = Math.max(hi, len);
+            each.append(String.format(Locale.ROOT, each.length() == 0 ? "%.2f" : " · %.2f", len));
+            maxSide = Math.max(maxSide, Math.abs(g[2]) / tpi);
+        }
+        p.checks.add(String.format(Locale.ROOT, "%d legs of %s in: %s in at this scale (spread %.2f in)", n, fmt(distance), each, hi - lo));
+        p.checks.add(String.format(Locale.ROOT, "Left and right pods agree within %.2f%% (%.1f vs %.1f ticks/in)",
+                percent(p.leftTicksPerInch, p.rightTicksPerInch), p.leftTicksPerInch, p.rightTicksPerInch));
+        if (n % 2 == 0) p.checks.add(String.format(Locale.ROOT, "Back on the start line: left %+.2f in, right %+.2f in", p.leftReturnInches, p.rightReturnInches));
+        p.checks.add(String.format(Locale.ROOT, "Strafe pod moved at most %.2f in sideways on any leg (should be near 0)", maxSide));
+        return p;
+    }
+
+    /** Strafe between the same two lines, sideways. directionSign = +1 if the first leg went left. */
+    static Push strafeMarks(List<long[]> legs, double distance, int directionSign, Push forward) {
+        Push p = new Push();
+        double ss = 0, net = 0, lo = Double.MAX_VALUE, hi = 0;
+        for (long[] g : legs) { ss += Math.abs(g[2]); net += g[2]; }
+        int n = legs.size();
+        p.strafeTicksPerInch = ss / (n * distance);
+        p.strafeDirection = Math.signum(legs.get(0)[2]) * directionSign >= 0 ? 1 : -1;
+        p.strafeReturnInches = net / p.strafeTicksPerInch;
+        for (long[] g : legs) { double len = Math.abs(g[2]) / p.strafeTicksPerInch; lo = Math.min(lo, len); hi = Math.max(hi, len); }
+        p.checks.add(String.format(Locale.ROOT, "%d legs of %s in, spread %.2f in", n, fmt(distance), hi - lo));
+        if (n % 2 == 0) p.checks.add(String.format(Locale.ROOT, "Back on the start line: strafe pod %+.2f in", p.strafeReturnInches));
+        if (forward != null) {
+            double fwd = (forward.leftTicksPerInch + forward.rightTicksPerInch) / 2;
+            p.checks.add(String.format(Locale.ROOT, "Strafe pod vs forward pods (same wheels): %.1f vs %.1f ticks/in, %.2f%% apart",
+                    p.strafeTicksPerInch, fwd, percent(p.strafeTicksPerInch, fwd)));
+            double worst = 0;
+            for (long[] g : legs) worst = Math.max(worst, Math.abs((g[0] * forward.leftDirection + g[1] * forward.rightDirection) / 2.0) / fwd);
+            p.checks.add(String.format(Locale.ROOT, "Forward pods moved at most %.2f in on any strafe leg (should be near 0)", worst));
+        }
+        return p;
+    }
+
     static final class Turn {
         double turns;
         double leftPodYSpin, rightPodYSpin, strafePodXSpin, spacingSpin;
