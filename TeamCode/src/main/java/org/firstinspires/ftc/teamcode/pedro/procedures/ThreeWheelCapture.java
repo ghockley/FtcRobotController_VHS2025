@@ -1,21 +1,48 @@
 package org.firstinspires.ftc.teamcode.pedro.procedures;
 
-import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
-/** Readings accepted in AutoTune for one Control Hub configuration and tuner setup. */
+/** One measurement set on this Control Hub, scoped to the active hardware configuration. */
 final class ThreeWheelCapture {
-    enum Push {
-        LEFT("Left"),
-        RIGHT("Right"),
-        STRAFE("Strafe");
+    enum Step {
+        SETUP("Setup"), LEFT("Left pod"), RIGHT("Right pod"), STRAFE("Strafe"),
+        LEFT_OFFSET("Left offset"), RIGHT_OFFSET("Right offset"), TURN("Turn multiplier");
 
         final String label;
 
-        Push(String label) {
-            this.label = label;
+        Step(String label) { this.label = label; }
+
+        boolean isPush() { return this == LEFT || this == RIGHT || this == STRAFE; }
+
+        String blockedBy(ThreeWheelCapture capture) {
+            if (this == SETUP) return "";
+            if (capture == null) return "Complete Setup first";
+            if (isPush()) return "";
+            if (!capture.valid(LEFT) || !capture.valid(RIGHT) || !capture.valid(STRAFE)) {
+                return "Needs all three pushes";
+            }
+            if (this == TURN && (!capture.valid(LEFT_OFFSET) || !capture.valid(RIGHT_OFFSET))) {
+                return "Needs both offsets";
+            }
+            return "";
+        }
+    }
+
+    static final class Reading {
+        final String summary;
+        final ResolutionMeasurement push;
+        final List<Double> offset;
+        final Double multiplier;
+        boolean stale;
+
+        Reading(String summary, ResolutionMeasurement push, List<Double> offset, Double multiplier) {
+            this.summary = summary;
+            this.push = push;
+            this.offset = offset;
+            this.multiplier = multiplier;
         }
     }
 
@@ -24,68 +51,55 @@ final class ThreeWheelCapture {
     final double distance;
     final double podSeparation;
     final double strafePodDistance;
-    private final EnumMap<Push, ResolutionMeasurement> pushes = new EnumMap<>(Push.class);
-    List<Double> leftOffsets;
-    List<Double> rightOffsets;
-    Double turn;
+    final long createdAt = System.currentTimeMillis();
+    final String build;
+    final Map<Step, Reading> readings = new EnumMap<>(Step.class);
+    Step selected = Step.LEFT;
+    long updatedAt = createdAt;
+    boolean complete;
 
     ThreeWheelCapture(String profile, List<String> ports, double distance,
-                      double podSeparation, double strafePodDistance) {
+                      double podSeparation, double strafePodDistance, String build) {
         this.profile = profile;
         this.ports = List.copyOf(ports);
         this.distance = distance;
         this.podSeparation = podSeparation;
         this.strafePodDistance = strafePodDistance;
+        this.build = build;
     }
 
-    boolean canResume(String activeProfile) {
-        return profile.equals(activeProfile) && !pushes.isEmpty();
+    boolean valid(Step step) {
+        Reading reading = readings.get(step);
+        return reading != null && !reading.stale;
     }
 
-    ResolutionMeasurement push(Push stage) {
-        return pushes.get(stage);
-    }
-
-    void savePush(Push stage, ResolutionMeasurement value) {
-        pushes.put(stage, value);
-        forgetRotations();
-    }
-
-    void repeatPush(Push stage) {
-        pushes.remove(stage);
-        forgetRotations();
-    }
-
-    void forgetRotations() {
-        leftOffsets = null;
-        rightOffsets = null;
-        turn = null;
-    }
-
-    String summary() {
-        List<String> lines = new ArrayList<>();
-        for (Push stage : Push.values()) {
-            ResolutionMeasurement reading = push(stage);
-            if (reading != null) {
-                lines.add(stage.label + ": " + describePush(reading, distance));
-            }
+    Step next() {
+        for (Step step : Step.values()) {
+            if (step != Step.SETUP && !valid(step)) return step;
         }
-        if (leftOffsets != null) {
-            lines.add("Left offset: " + describeOffset(leftOffsets));
+        return Step.TURN;
+    }
+
+    void accept(Step step, Reading reading) {
+        readings.put(step, reading);
+        if (step.isPush()) {
+            markStale(Step.LEFT_OFFSET);
+            markStale(Step.RIGHT_OFFSET);
         }
-        if (rightOffsets != null) {
-            lines.add("Right offset: " + describeOffset(rightOffsets));
-        }
-        if (turn != null) {
-            lines.add(String.format(Locale.ROOT, "Turn multiplier: %.8f", turn));
-        }
-        return String.join("\n", lines);
+        if (step != Step.TURN) markStale(Step.TURN);
+        complete = false;
+        updatedAt = System.currentTimeMillis();
+        selected = next();
+    }
+
+    private void markStale(Step step) {
+        Reading reading = readings.get(step);
+        if (reading != null) reading.stale = true;
     }
 
     static String describePush(ResolutionMeasurement reading, double distance) {
-        return String.format(Locale.ROOT, "%+.0f ticks over %.2f in · %.2f ticks/in · %s · cross-axis %+.0f ticks",
-                reading.primaryTicks, distance, reading.ticksPerInch,
-                ThreeWheelTuner.direction(reading.direction), reading.crossTicks);
+        return String.format(Locale.ROOT, "%+,.0f ticks / %.2f in · %.2f ticks/in",
+                reading.primaryTicks, distance, reading.ticksPerInch);
     }
 
     static String describeOffset(List<Double> offset) {

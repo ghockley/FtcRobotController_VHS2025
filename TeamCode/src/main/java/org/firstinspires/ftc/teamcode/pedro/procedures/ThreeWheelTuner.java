@@ -4,27 +4,27 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.revhub.localizers.Encoder;
 import com.pedropathing.revhub.localizers.ThreeWheelConfig;
 import com.pedropathing.revhub.localizers.ThreeWheelLocalizer;
-import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
-import org.firstinspires.ftc.teamcode.robot.RobotConstants;
-import com.pedropathing.tuning.autotune.DisplayName;
 import com.pedropathing.tuning.autotune.Inputs;
 import com.pedropathing.tuning.autotune.Procedure;
 import com.pedropathing.tuning.autotune.TuningOpMode;
-import com.qualcomm.ftccommon.configuration.RobotConfigFileManager;
-import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.util.RobotLog;
 
+import org.firstinspires.ftc.teamcode.BuildConfig;
+import org.firstinspires.ftc.teamcode.robot.RobotConstants;
+import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelCapture.Reading;
+import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelCapture.Step;
+
+import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 
 public class ThreeWheelTuner extends Procedure {
     static final String DIAGNOSTIC_TAG = "PedroCal";
-    private static ThreeWheelCapture savedCapture;
-
     private static String leftEncoderName = RobotConstants.EncoderWheel.LEFT;
     private static String rightEncoderName = RobotConstants.EncoderWheel.RIGHT;
     private static String strafeEncoderName = RobotConstants.EncoderWheel.CENTER;
@@ -33,6 +33,10 @@ public class ThreeWheelTuner extends Procedure {
     private static String frontRightName = RobotConstants.Wheel.FRONT_RIGHT;
     private static String backRightName = RobotConstants.Wheel.BACK_RIGHT;
 
+    private ThreeWheelStore store;
+    private String profile;
+    private List<ThreeWheelCapture> sets;
+    private ThreeWheelCapture capture;
 
     public ThreeWheelTuner() {
         super("Three Wheel Tuner", "Tune three odometry pods");
@@ -41,18 +45,171 @@ public class ThreeWheelTuner extends Procedure {
     @Override
     public void run() throws InterruptedException {
         synchronized (ThreeWheelTuner.class) {
-            runSession();
+            try {
+                store = new ThreeWheelStore();
+                profile = ThreeWheelStore.activeProfile();
+                sets = store.load(profile);
+                capture = sets.isEmpty() ? null : sets.get(0);
+                runSession();
+            } catch (IOException e) {
+                RobotLog.ee(DIAGNOSTIC_TAG, "Save failed: %s", e.getMessage());
+                abort("Could not save measurements. Reopen Three Wheel Tuner to check the last saved set.");
+            } catch (com.google.gson.JsonParseException e) {
+                RobotLog.ee(DIAGNOSTIC_TAG, "Could not open saved sets: %s", e.getMessage());
+                abort("The Control Hub could not read the saved measurement sets.");
+            }
         }
     }
 
-    private void runSession() throws InterruptedException {
-        String profile = new RobotConfigFileManager(AppUtil.getInstance().getRootActivity())
-                .getActiveConfig().getName();
-        ThreeWheelCapture capture = chooseCapture(profile);
-        if (capture == null) {
-            return;
+    private void runSession() throws InterruptedException, IOException {
+        if (capture == null) startSet();
+        String notice = "";
+        String nextAction = null;
+        for (;;) {
+            if (nextAction == null) {
+                Inputs menu = screen("steps", capture.selected, "Three Wheel Tuner", notice, null);
+                Inputs.Field<String> choice = menu.s("Action").withDefault(capture.selected.name());
+                awaitInputs(menu);
+                nextAction = choice.get();
+            }
+            String action = nextAction;
+            nextAction = null;
+            notice = "";
+            if ("HISTORY".equals(action)) {
+                showHistory();
+                continue;
+            }
+            if ("SETUP".equals(action)) {
+                Inputs setup = screen("new-set", Step.SETUP, "Start a new measurement set",
+                        "The current set will stay in Past measurements.", null);
+                Inputs.Field<String> choice = setup.s("Action").withDefault("back");
+                awaitInputs(setup);
+                if ("new".equals(choice.get())) startSet();
+                continue;
+            }
+            if ("FINISH".equals(action) && allReadingsValid()) {
+                notice = showResults();
+                if (notice == null) return;
+                continue;
+            }
+
+            Step step;
+            try {
+                step = Step.valueOf(action);
+            } catch (IllegalArgumentException | NullPointerException e) {
+                notice = "Choose a measurement card.";
+                continue;
+            }
+            notice = step.blockedBy(capture);
+            if (!notice.isEmpty()) continue;
+            if (!step.isPush()) {
+                notice = prerequisitesProblem(step);
+                if (!notice.isEmpty()) continue;
+            }
+            capture.selected = step;
+            save();
+            nextAction = measureStep(step);
         }
-        savedCapture = capture;
+    }
+
+    private void startSet() throws InterruptedException, IOException {
+        capture = readSetup();
+        sets.add(0, capture);
+        save();
+    }
+
+    private void save() throws IOException {
+        store.save(profile, sets);
+    }
+
+    private boolean allReadingsValid() {
+        for (Step step : Step.values()) {
+            if (step != Step.SETUP && !capture.valid(step)) return false;
+        }
+        return true;
+    }
+
+    private Inputs screen(String phase, Step step, String title, String instruction, Reading pending) {
+        return inputs(title, ThreeWheelPage.description(phase, step, capture, instruction, pending, null));
+    }
+
+    private void showHistory() throws InterruptedException {
+        Inputs history = inputs("Past measurements",
+                ThreeWheelPage.description("history", Step.SETUP, capture, "", null, sets));
+        history.s("Action").withDefault("back");
+        awaitInputs(history);
+    }
+
+    private ThreeWheelCapture readSetup() throws InterruptedException {
+        Inputs setup = screen("setup", Step.SETUP, "Encoder Setup",
+                "Set the motor ports that the three odometry encoders are plugged into.", null);
+        Inputs.Field<String> leftEncoder = setup.s("Left Encoder Motor Name").withDefault(RobotConstants.EncoderWheel.LEFT);
+        Inputs.Field<String> rightEncoder = setup.s("Right Encoder Motor Name").withDefault(RobotConstants.EncoderWheel.RIGHT);
+        Inputs.Field<String> strafeEncoder = setup.s("Strafe Encoder Motor Name").withDefault(RobotConstants.EncoderWheel.CENTER);
+        Inputs.Field<String> frontLeft = setup.s("Front Left Drive Motor Name").withDefault(RobotConstants.Wheel.FRONT_LEFT);
+        Inputs.Field<String> backLeft = setup.s("Back Left Drive Motor Name").withDefault(RobotConstants.Wheel.BACK_LEFT);
+        Inputs.Field<String> frontRight = setup.s("Front Right Drive Motor Name").withDefault(RobotConstants.Wheel.FRONT_RIGHT);
+        Inputs.Field<String> backRight = setup.s("Back Right Drive Motor Name").withDefault(RobotConstants.Wheel.BACK_RIGHT);
+        awaitInputs(setup);
+
+        double distance;
+        String instruction = "Set a positive push distance in inches. Keep the robot straight during each push.";
+        do {
+            Inputs resolution = screen("setup", Step.SETUP, "Encoder Resolution Identification", instruction, null);
+            Inputs.Field<Double> pushDistance = resolution.d("Distance").withDefault(capture == null ? 48.0 : capture.distance);
+            awaitInputs(resolution);
+            distance = pushDistance.get();
+            instruction = "Enter a positive distance in inches.";
+        } while (!Double.isFinite(distance) || distance <= 0.0);
+
+        Inputs reference = screen("setup", Step.SETUP, "Physical Reference Measurements",
+                "Tape-measured values used to sanity check the results. Leave 0 to skip a check.", null);
+        Inputs.Field<Double> podSeparation = reference.d("Distance between left and right pods (inches)").withDefault(0.0);
+        Inputs.Field<Double> strafePodDistance = reference.d("Strafe pod distance from robot center (inches)").withDefault(0.0);
+        awaitInputs(reference);
+
+        return new ThreeWheelCapture(profile, List.of(leftEncoder.get(), rightEncoder.get(),
+                strafeEncoder.get(), frontLeft.get(), backLeft.get(), frontRight.get(), backRight.get()),
+                distance, podSeparation.get(), strafePodDistance.get(), BuildConfig.VERSION_NAME);
+    }
+
+    private String measureStep(Step step) throws InterruptedException, IOException {
+        String notice = "";
+        boolean reverse = false;
+        for (;;) {
+            Inputs prepare = screen("prepare", step, "Prepare " + step.label, notice, null);
+            Inputs.Field<String> choice = prepare.s("Action").withDefault("start");
+            Inputs.Field<String> direction = prepare.s("Direction").withDefault(reverse ? "reverse" : "normal");
+            awaitInputs(prepare);
+            if (!"start".equals(choice.get())) return nextCard(choice.get());
+            reverse = step.isPush() && "reverse".equals(direction.get());
+            applyPorts();
+            Reading reading;
+            try {
+                reading = measure(step, reverse);
+            } catch (RejectedMeasurement e) {
+                notice = e.getMessage();
+                RobotLog.ww(DIAGNOSTIC_TAG, "Retry %s: %s", step, notice);
+                continue;
+            }
+            Inputs review = screen("review", step, "Review " + step.label, "", reading);
+            Inputs.Field<String> decision = review.s("Action").withDefault("save");
+            awaitInputs(review);
+            if ("restart".equals(decision.get())) continue;
+            if (!"save".equals(decision.get())) return nextCard(decision.get());
+            capture.accept(step, reading);
+            capture.complete = allReadingsValid() && geometryProblem() == null;
+            save();
+            RobotLog.ii(DIAGNOSTIC_TAG, "SAVED %s: %s", step, reading.summary);
+            return null;
+        }
+    }
+
+    private static String nextCard(String action) {
+        return action != null && action.startsWith("card:") ? action.substring("card:".length()) : null;
+    }
+
+    private void applyPorts() {
         leftEncoderName = capture.ports.get(0);
         rightEncoderName = capture.ports.get(1);
         strafeEncoderName = capture.ports.get(2);
@@ -60,78 +217,100 @@ public class ThreeWheelTuner extends Procedure {
         backLeftName = capture.ports.get(4);
         frontRightName = capture.ports.get(5);
         backRightName = capture.ports.get(6);
+    }
 
-        ResolutionMeasurement left = readPush(capture, ThreeWheelCapture.Push.LEFT, leftEncoderName);
-        if (left == null) {
-            return;
+    private ResolutionMeasurement push(Step step) {
+        return capture.readings.get(step).push;
+    }
+
+    private List<Double> offset(Step step) {
+        return capture.readings.get(step).offset;
+    }
+
+    private double forward() {
+        return (1.0 / push(Step.LEFT).ticksPerInch + 1.0 / push(Step.RIGHT).ticksPerInch) / 2.0;
+    }
+
+    private double lateral() { return 1.0 / push(Step.STRAFE).ticksPerInch; }
+
+    private String prerequisitesProblem(Step step) {
+        applyPorts();
+        String problem = ThreeWheelChecks.tpiFlaw(leftEncoderName, rightEncoderName, strafeEncoderName,
+                push(Step.LEFT), push(Step.RIGHT), push(Step.STRAFE));
+        if (problem == null && step == Step.TURN) {
+            problem = ThreeWheelChecks.offsetStageFlaw(offset(Step.LEFT_OFFSET), offset(Step.RIGHT_OFFSET));
         }
-        ResolutionMeasurement right = readPush(capture, ThreeWheelCapture.Push.RIGHT, rightEncoderName);
-        if (right == null) {
-            return;
-        }
-        ResolutionMeasurement strafe = readPush(capture, ThreeWheelCapture.Push.STRAFE, strafeEncoderName);
-        if (strafe == null) {
-            return;
+        return problem == null ? "" : problem;
+    }
+
+    private Reading measure(Step step, boolean reverse) throws InterruptedException, RejectedMeasurement {
+        if (step.isPush()) {
+            String pod = step == Step.STRAFE ? "Strafe" : step == Step.LEFT ? "Left" : "Right";
+            ThreeWheelResolution attempt = new ThreeWheelResolution(pod, capture.distance, reverse);
+            ResolutionMeasurement value = runOpMode(attempt);
+            if (value == null) throw new RejectedMeasurement("No usable movement was captured. Restart this step.");
+            String problem = ThreeWheelChecks.resolutionFlaw(pod, capture.ports.get(step.ordinal() - 1),
+                    value, capture.distance, attempt.pushDirection);
+            if (problem != null) throw new RejectedMeasurement(problem);
+            return new Reading(ThreeWheelCapture.describePush(value, capture.distance), value, null, null);
         }
 
-        String resolutionProblem = ThreeWheelChecks.tpiFlaw(
-                leftEncoderName, rightEncoderName, strafeEncoderName, left, right, strafe);
-        if (resolutionProblem != null) {
-            abortWithLog(resolutionProblem);
-            return;
+        ResolutionMeasurement left = push(Step.LEFT);
+        ResolutionMeasurement right = push(Step.RIGHT);
+        ResolutionMeasurement strafe = push(Step.STRAFE);
+        if (step != Step.TURN) {
+            List<Double> value = runOpMode(new ThreeWheelOffsets(step == Step.LEFT_OFFSET,
+                    forward(), lateral(), left.direction, right.direction, strafe.direction));
+            if (value == null) throw new RejectedMeasurement("No usable offset was captured. Restart this step.");
+            return new Reading(ThreeWheelCapture.describeOffset(value), null, value, null);
         }
 
+        ThreeWheelConfig config = config(true, forward(), lateral(), left.direction, right.direction, strafe.direction);
+        config.leftPodY.set(offset(Step.LEFT_OFFSET).get(0));
+        config.rightPodY.set(offset(Step.RIGHT_OFFSET).get(0));
+        config.turnTicksToRadians.set(forward());
+        ThreeWheelTurn attempt = new ThreeWheelTurn(config);
+        Double value = runOpMode(attempt);
+        String heading = attempt.reportedDegrees == null ? "No heading sample was captured."
+                : String.format(Locale.ROOT, "Measured heading %+.1f°.", attempt.reportedDegrees);
+        if (value == null) throw new RejectedMeasurement("Turn ended without positive rotation. " + heading);
+        String problem = ThreeWheelChecks.turnFlaw(value, forward());
+        if (problem != null) throw new RejectedMeasurement(problem + " " + heading);
+        return new Reading(heading + String.format(Locale.ROOT, " Multiplier %.8f", value), null, null, value);
+    }
+
+    private static final class RejectedMeasurement extends Exception {
+        RejectedMeasurement(String message) { super(message); }
+    }
+
+    private double strafeX() {
+        return (offset(Step.LEFT_OFFSET).get(1) + offset(Step.RIGHT_OFFSET).get(1))
+                / 2.0 * capture.readings.get(Step.TURN).multiplier / lateral();
+    }
+
+    private String geometryProblem() {
+        return ThreeWheelChecks.geometryFlaw(strafeX(), offset(Step.LEFT_OFFSET).get(0),
+                offset(Step.RIGHT_OFFSET).get(0), capture.podSeparation, capture.strafePodDistance);
+    }
+
+    private String showResults() {
+        applyPorts();
+        String geometryProblem = geometryProblem();
+        if (geometryProblem != null) return geometryProblem;
+        ResolutionMeasurement left = push(Step.LEFT);
+        ResolutionMeasurement right = push(Step.RIGHT);
+        ResolutionMeasurement strafe = push(Step.STRAFE);
         double leftTicksPerInch = left.ticksPerInch;
         double rightTicksPerInch = right.ticksPerInch;
         double strafeTicksPerInch = strafe.ticksPerInch;
-        double forwardTicksPerInch = 2.0 / (1.0 / leftTicksPerInch + 1.0 / rightTicksPerInch);
+        double forward = forward();
+        double lateral = lateral();
+        double forwardTicksPerInch = 1.0 / forward;
+        List<Double> leftOffsets = offset(Step.LEFT_OFFSET);
+        List<Double> rightOffsets = offset(Step.RIGHT_OFFSET);
+        double turn = capture.readings.get(Step.TURN).multiplier;
+        double strafeX = strafeX();
 
-        double forward = 1.0 / forwardTicksPerInch;
-        double lateral = 1.0 / strafeTicksPerInch;
-
-        if (capture.leftOffsets == null) {
-            capture.leftOffsets = readOffset(true, forward, lateral, left, right, strafe);
-        }
-        if (capture.leftOffsets == null) {
-            return;
-        }
-        if (capture.rightOffsets == null) {
-            capture.rightOffsets = readOffset(false, forward, lateral, left, right, strafe);
-        }
-        if (capture.rightOffsets == null) {
-            return;
-        }
-
-        List<Double> leftOffsets = capture.leftOffsets;
-        List<Double> rightOffsets = capture.rightOffsets;
-        String offsetProblem = ThreeWheelChecks.offsetStageFlaw(leftOffsets, rightOffsets);
-        if (offsetProblem != null) {
-            abortWithLog(offsetProblem);
-            return;
-        }
-
-        ThreeWheelConfig config = config(true, forward, lateral,
-                left.direction, right.direction, strafe.direction);
-        config.leftPodY.set(leftOffsets.get(0));
-        config.rightPodY.set(rightOffsets.get(0));
-        config.turnTicksToRadians.set(forward);
-
-        if (capture.turn == null) {
-            capture.turn = readTurn(config, forward);
-        }
-        if (capture.turn == null) {
-            return;
-        }
-        double turn = capture.turn;
-
-        double strafeX = (leftOffsets.get(1) + rightOffsets.get(1)) / 2.0 * turn / lateral;
-
-        String geometryProblem = ThreeWheelChecks.geometryFlaw(strafeX, leftOffsets.get(0), rightOffsets.get(0),
-                capture.podSeparation, capture.strafePodDistance);
-        if (geometryProblem != null) {
-            abortWithLog(geometryProblem);
-            return;
-        }
 
         result("leftEncoderName", leftEncoderName);
         result("rightEncoderName", rightEncoderName);
@@ -168,154 +347,7 @@ public class ThreeWheelTuner extends Procedure {
                         "    c.rightEncoderDirection.set(" + direction(right.direction) + ");\n" +
                         "    c.strafeEncoderDirection.set(" + direction(strafe.direction) + ");\n" +
                         "});");
-    }
-
-    private void abortWithLog(String reason) throws InterruptedException {
-        RobotLog.ww(DIAGNOSTIC_TAG, "ABORT %s", reason);
-        abort(reason);
-    }
-
-    private enum ResumeAction {
-        @DisplayName("Continue with saved measurements") RESUME,
-        @DisplayName("Redo only the left forward push") LEFT,
-        @DisplayName("Redo only the right forward push") RIGHT,
-        @DisplayName("Redo only the strafe push") STRAFE,
-        @DisplayName("Redo the offsets and turn") ROTATIONS,
-        @DisplayName("Start a new calibration") NEW_SETUP
-    }
-
-    private ThreeWheelCapture chooseCapture(String profile) throws InterruptedException {
-        ThreeWheelCapture capture = savedCapture;
-        if (capture == null || !capture.canResume(profile)) {
-            return readSetup(profile);
-        }
-
-        Inputs resume = inputs("Resume Three Wheel Tuning", capture.summary()
-                + "\nSaved readings will be reused. Retaking a push also requires fresh offsets and turn.");
-        Inputs.Field<ResumeAction> choice = resume.e("Resume or repeat", ResumeAction.class)
-                .withDefault(ResumeAction.RESUME);
-        awaitInputs(resume);
-        switch (choice.get()) {
-            case LEFT:
-                capture.repeatPush(ThreeWheelCapture.Push.LEFT);
-                break;
-            case RIGHT:
-                capture.repeatPush(ThreeWheelCapture.Push.RIGHT);
-                break;
-            case STRAFE:
-                capture.repeatPush(ThreeWheelCapture.Push.STRAFE);
-                break;
-            case ROTATIONS:
-                capture.forgetRotations();
-                break;
-            case NEW_SETUP:
-                return readSetup(profile);
-            default:
-                break;
-        }
-        return capture;
-    }
-
-    private ThreeWheelCapture readSetup(String profile) throws InterruptedException {
-        Inputs setup = inputs("Encoder Setup",
-                "Set the motor ports that the three odometry encoders are plugged into.");
-        Inputs.Field<String> leftEncoder = setup.s("Left Encoder Motor Name").withDefault(RobotConstants.EncoderWheel.LEFT);
-        Inputs.Field<String> rightEncoder = setup.s("Right Encoder Motor Name").withDefault(RobotConstants.EncoderWheel.RIGHT);
-        Inputs.Field<String> strafeEncoder = setup.s("Strafe Encoder Motor Name").withDefault(RobotConstants.EncoderWheel.CENTER);
-        Inputs.Field<String> frontLeft = setup.s("Front Left Drive Motor Name").withDefault(RobotConstants.Wheel.FRONT_LEFT);
-        Inputs.Field<String> backLeft = setup.s("Back Left Drive Motor Name").withDefault(RobotConstants.Wheel.BACK_LEFT);
-        Inputs.Field<String> frontRight = setup.s("Front Right Drive Motor Name").withDefault(RobotConstants.Wheel.FRONT_RIGHT);
-        Inputs.Field<String> backRight = setup.s("Back Right Drive Motor Name").withDefault(RobotConstants.Wheel.BACK_RIGHT);
-        awaitInputs(setup);
-
-        Inputs resolution = inputs("Encoder Resolution Identification",
-                "Set a positive push distance in inches. Keep the robot straight during each push.");
-        Inputs.Field<Double> distance = resolution.d("Distance").withDefault(48.0);
-        awaitInputs(resolution);
-        if (!Double.isFinite(distance.get()) || distance.get() <= 0.0) {
-            abortWithLog("Enter a positive distance in inches.");
-            return null;
-        }
-
-        Inputs reference = inputs("Physical Reference Measurements",
-                "Tape-measured values used to sanity check the results. Leave 0 to skip a check.");
-        Inputs.Field<Double> podSeparation = reference.d("Distance between left and right pods (inches)").withDefault(0.0);
-        Inputs.Field<Double> strafePodDistance = reference.d("Strafe pod distance from robot center (inches)").withDefault(0.0);
-        awaitInputs(reference);
-
-        return new ThreeWheelCapture(profile, List.of(leftEncoder.get(), rightEncoder.get(),
-                strafeEncoder.get(), frontLeft.get(), backLeft.get(), frontRight.get(), backRight.get()),
-                distance.get(), podSeparation.get(), strafePodDistance.get());
-    }
-
-    private ResolutionMeasurement readPush(ThreeWheelCapture capture, ThreeWheelCapture.Push stage,
-                                           String encoderName) throws InterruptedException {
-        ResolutionMeasurement previous = capture.push(stage);
-        if (previous != null) {
-            return previous;
-        }
-
-        ResolutionMeasurement measured = runOpMode(new ThreeWheelResolution(stage.label, capture.distance));
-        if (measured == null) {
-            abortWithLog(stage.label + " stage ended without a nonzero measurement. "
-                    + "Raw ticks are on the Driver Hub under Pedro Tuning. Stop moving before pressing Stop.");
-            return null;
-        }
-        String problem = ThreeWheelChecks.resolutionFlaw(stage.label, encoderName, measured, capture.distance);
-        if (problem != null) {
-            abortWithLog(problem);
-            return null;
-        }
-
-        review(stage.label + " push", ThreeWheelCapture.describePush(measured, capture.distance));
-        capture.savePush(stage, measured);
-        return measured;
-    }
-
-    private List<Double> readOffset(boolean leftSide, double forward, double lateral,
-                                    ResolutionMeasurement left, ResolutionMeasurement right,
-                                    ResolutionMeasurement strafe) throws InterruptedException {
-        String side = leftSide ? "Left" : "Right";
-        List<Double> measured = runOpMode(new ThreeWheelOffsets(
-                leftSide, forward, lateral, left.direction, right.direction, strafe.direction));
-        if (measured == null) {
-            abortWithLog(side + " stage ended without parallel pod travel. Rotate 180 degrees CCW, then press Stop.");
-            return null;
-        }
-        review(side + " pod offset", ThreeWheelCapture.describeOffset(measured));
-        return measured;
-    }
-
-    private Double readTurn(ThreeWheelConfig config, double forward) throws InterruptedException {
-        ThreeWheelTurn stage = new ThreeWheelTurn(config);
-        Double measured = runOpMode(stage);
-        if (measured == null) {
-            String sample = stage.reportedDegrees == null
-                    ? "No heading sample was captured."
-                    : String.format(Locale.ROOT, "Final measured heading: %+.1f°.", stage.reportedDegrees);
-            abortWithLog("Turn stage ended without positive rotation. " + sample
-                    + " Rotate 360 degrees counterclockwise, then press Stop.");
-            return null;
-        }
-        String problem = ThreeWheelChecks.turnFlaw(measured, forward);
-        if (problem != null) {
-            abortWithLog(problem + String.format(Locale.ROOT,
-                    " Final measured heading: %+.1f°.", stage.reportedDegrees));
-            return null;
-        }
-        review("turn multiplier", String.format(Locale.ROOT,
-                "Measured heading %+.1f° for a 360° physical turn · multiplier %.8f",
-                stage.reportedDegrees, measured));
-        return measured;
-    }
-
-    private void review(String stage, String reading) throws InterruptedException {
-        confirmation("Review: " + stage, reading + "\n\nContinue saves this reading. "
-                + "Abort and reopen Three Wheel Tuner to keep the earlier saved readings.");
-        if (Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException();
-        }
-        RobotLog.ii(DIAGNOSTIC_TAG, "SAVED %s: %s", stage, reading);
+        return null;
     }
 
     static String direction(double direction) {
@@ -363,12 +395,22 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
     private final String pod;
     private final double distance;
 
-    ThreeWheelResolution(String pod, double distance) {
+    final String pushDirection;
+    private final int normalSign;
+
+    ThreeWheelResolution(String pod, double distance, boolean reverse) {
         super(pod + " Encoder Resolution and Direction",
-                "After Start, push the robot " + (pod.equals("Strafe") ? "left " : "forward ") +
+                "After Start, push the robot " + (pushDirection(pod, reverse) + " ") +
                         distance + " inches exactly without turning. Stop moving, press Stop to save this measurement.", true);
         this.pod = pod;
         this.distance = distance;
+        this.pushDirection = pushDirection(pod, reverse);
+        this.normalSign = reverse ? -1 : 1;
+    }
+
+    private static String pushDirection(String pod, boolean reverse) {
+        if (pod.equals("Strafe")) return reverse ? "right" : "left";
+        return reverse ? "backward" : "forward";
     }
 
     @Override
@@ -431,7 +473,7 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
             if (now - nextDisplay >= 0) {
                 liveDelta = deltaFrom(rawTicks(left, right, strafe), startTicks);
                 lastDisplayedPosition = position;
-                showSamples(pod.equals("Strafe") ? "Push left, then STOP" : "Push forward, then STOP",
+                showSamples("Push " + pushDirection + ", then STOP",
                         liveDelta, position, samples);
                 nextDisplay = now + DISPLAY_INTERVAL_NS;
             }
@@ -456,7 +498,7 @@ class ThreeWheelResolution extends TuningOpMode<ResolutionMeasurement> {
         double liveCross = isStrafe ? lastDisplayedPosition.x() : lastDisplayedPosition.y();
         int primaryEncoder = isStrafe ? 2 : pod.equals("Right") ? 1 : 0;
         ResolutionMeasurement measured = ThreeWheelChecks.resolutionAtStop(
-                distance, primary, cross, livePrimary, liveCross, liveDelta[primaryEncoder]);
+                distance, primary, cross, livePrimary, liveCross, liveDelta[primaryEncoder], normalSign);
         if (measured != null && primary == 0.0) {
             RobotLog.ww(ThreeWheelTuner.DIAGNOSTIC_TAG,
                     "%s STOP_SAMPLE_RESET preserving live primary=%+.2f raw=%+d",

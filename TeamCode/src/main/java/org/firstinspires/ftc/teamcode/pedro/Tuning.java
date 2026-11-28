@@ -8,12 +8,18 @@ import com.pedropathing.tuning.autotune.Procedure;
 import org.firstinspires.ftc.teamcode.pedro.procedures.ForesightTuner;
 import org.firstinspires.ftc.teamcode.pedro.procedures.MecanumTuner;
 import org.firstinspires.ftc.teamcode.pedro.procedures.Tests;
+import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelHistory;
 import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelTuner;
 
 public class Tuning {
     @Tuner(name = "Three Wheel Tuner")
     public static Procedure threeWheelTuner() {
         return new ThreeWheelTuner();
+    }
+
+    @Tuner(name = "Past measurements")
+    public static Procedure pastMeasurements() {
+        return new ThreeWheelHistory();
     }
 
     @Tuner(name = "Mecanum Tuner")

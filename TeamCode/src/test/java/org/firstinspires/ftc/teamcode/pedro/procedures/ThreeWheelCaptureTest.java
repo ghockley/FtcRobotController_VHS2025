@@ -4,48 +4,75 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelCapture.Step.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 class ThreeWheelCaptureTest {
     private final ThreeWheelCapture capture = new ThreeWheelCapture(
-            "2026-plan-a", List.of("frontLeft", "frontRight", "backLeft"), 48, 5.71, 7.19);
+            "2026-plan-a", List.of("left", "right", "strafe", "lf", "lr", "rf", "rr"),
+            48, 5.71, 7.19, "test-build");
+
+    private final ThreeWheelCapture.Reading left = push(-24521);
+    private final ThreeWheelCapture.Reading right = push(-24464);
+    private final ThreeWheelCapture.Reading leftOffset =
+            new ThreeWheelCapture.Reading("Left offset", null, List.of(2.7, -7.2), null);
+    private final ThreeWheelCapture.Reading rightOffset =
+            new ThreeWheelCapture.Reading("Right offset", null, List.of(-3.0, -7.2), null);
+    private final ThreeWheelCapture.Reading turn =
+            new ThreeWheelCapture.Reading("Turn", null, null, 0.00198);
 
     @Test
-    void interruptedStrafeLeavesBothAcceptedForwardPushesReadyToResume() {
-        ResolutionMeasurement left = new ResolutionMeasurement(510.85, -1, -24521, 71);
-        ResolutionMeasurement right = new ResolutionMeasurement(509.67, -1, -24464, 387);
-        capture.savePush(ThreeWheelCapture.Push.LEFT, left);
-        capture.savePush(ThreeWheelCapture.Push.RIGHT, right);
+    void resumesAtInterruptedStrafeWithBothForwardReadings() {
+        capture.accept(LEFT, left);
+        capture.accept(RIGHT, right);
+        capture.selected = STRAFE;
 
-        assertTrue(capture.canResume("2026-plan-a"));
-        assertFalse(capture.canResume("2026 new"));
-        assertSame(left, capture.push(ThreeWheelCapture.Push.LEFT));
-        assertSame(right, capture.push(ThreeWheelCapture.Push.RIGHT));
-        assertNull(capture.push(ThreeWheelCapture.Push.STRAFE));
-        assertTrue(capture.summary().contains("-24521 ticks"));
-        assertTrue(capture.summary().contains("-24464 ticks"));
+        String disk = ThreeWheelStore.JSON.toJson(List.of(capture));
+        ThreeWheelCapture reopened = ThreeWheelStore.decode(disk).get(0);
+
+        assertEquals(STRAFE, reopened.selected);
+        assertEquals("test-build", reopened.build);
+        assertEquals(-24521, reopened.readings.get(LEFT).push.primaryTicks);
+        assertEquals(-24464, reopened.readings.get(RIGHT).push.primaryTicks);
+        assertNull(reopened.readings.get(STRAFE));
+        assertEquals("Needs all three pushes", LEFT_OFFSET.blockedBy(reopened));
     }
 
     @Test
-    void retakingStrafeClearsDependentRotationsAndKeepsBothForwardPushes() {
-        ResolutionMeasurement forward = new ResolutionMeasurement(510, -1, -24480, 0);
-        capture.savePush(ThreeWheelCapture.Push.LEFT, forward);
-        capture.savePush(ThreeWheelCapture.Push.RIGHT, forward);
-        capture.savePush(ThreeWheelCapture.Push.STRAFE, new ResolutionMeasurement(512, 1, 24576, 120));
-        capture.leftOffsets = List.of(2.7, -7.2);
-        capture.rightOffsets = List.of(-3.0, -7.2);
-        capture.turn = 0.00198;
+    void replacingStrafeKeepsForwardReadingsAndMarksOldRotations() {
+        capture.accept(LEFT, left);
+        capture.accept(RIGHT, right);
+        capture.accept(STRAFE, push(24576));
+        capture.accept(LEFT_OFFSET, leftOffset);
+        capture.accept(RIGHT_OFFSET, rightOffset);
+        capture.accept(TURN, turn);
 
-        capture.repeatPush(ThreeWheelCapture.Push.STRAFE);
+        capture.accept(STRAFE, push(24386));
 
-        assertSame(forward, capture.push(ThreeWheelCapture.Push.LEFT));
-        assertSame(forward, capture.push(ThreeWheelCapture.Push.RIGHT));
-        assertNull(capture.push(ThreeWheelCapture.Push.STRAFE));
-        assertNull(capture.leftOffsets);
-        assertNull(capture.rightOffsets);
-        assertNull(capture.turn);
+        assertSame(left, capture.readings.get(LEFT));
+        assertSame(right, capture.readings.get(RIGHT));
+        assertSame(leftOffset, capture.readings.get(LEFT_OFFSET));
+        assertTrue(leftOffset.stale);
+        assertTrue(rightOffset.stale);
+        assertTrue(turn.stale);
+        assertEquals("", RIGHT_OFFSET.blockedBy(capture));
+        assertEquals("Needs both offsets", TURN.blockedBy(capture));
+    }
+
+    @Test
+    void oppositePushKeepsMagnitudeAndInferredDirectionButPreservesRawSign() {
+        ResolutionMeasurement forward = ThreeWheelChecks.resolutionAtStop(48, -24521, 71, -24521, 71, -24521, 1);
+        ResolutionMeasurement backward = ThreeWheelChecks.resolutionAtStop(48, 0, 0, 24521, -71, 24521, -1);
+
+        assertNotNull(forward);
+        assertNotNull(backward);
+        assertEquals(forward.ticksPerInch, backward.ticksPerInch);
+        assertEquals(forward.direction, backward.direction);
+        assertEquals(-forward.primaryTicks, backward.primaryTicks);
+    }
+
+    private static ThreeWheelCapture.Reading push(double ticks) {
+        ResolutionMeasurement reading = new ResolutionMeasurement(Math.abs(ticks / 48), Math.signum(ticks), ticks, 0);
+        return new ThreeWheelCapture.Reading(ThreeWheelCapture.describePush(reading, 48), reading, null, null);
     }
 }
