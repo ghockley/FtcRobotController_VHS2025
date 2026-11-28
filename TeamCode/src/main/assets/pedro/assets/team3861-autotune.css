@@ -202,6 +202,15 @@
 .three-wheel-robot-log h3 { margin: 0 0 .35rem; font-size: .95rem; }
 .three-wheel-robot-log pre { margin: 0; max-height: 14rem; overflow: auto; white-space: pre-wrap; font: .8rem/1.45 ui-monospace, monospace; }
 
+.tw3-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tw3-picker { display: flex; gap: .5rem; align-items: center; margin: .6rem 0; }
+.tw3-live { margin-top: .7rem; padding: .6rem .75rem; border-radius: .5rem; background: rgba(127,127,127,.12); white-space: pre-wrap; font: 1rem/1.5 ui-monospace, monospace; }
+.tw3-checks { margin: .5rem 0 .8rem 1.1rem; padding: 0; }
+.tw3-checks li { margin: .2rem 0; }
+.tw3-download { display: inline-block; padding: .5rem .9rem; border-radius: .4rem; text-decoration: none; }
+.tw3-banner { position: sticky; top: 0; z-index: 1000; display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; padding: .7rem 1rem; background: #fff3cd; color: #5c4400; border-bottom: 1px solid #e0c97a; font: 15px/1.4 system-ui, sans-serif; }
+.tw3-banner button { padding: .35rem .8rem; font: inherit; cursor: pointer; }
+
 @media (max-width: 900px) {
     .three-wheel-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .three-wheel-work { grid-template-columns: minmax(0, 1fr) auto; }

@@ -9,9 +9,22 @@ import org.firstinspires.ftc.teamcode.pedro.procedures.ForesightTuner;
 import org.firstinspires.ftc.teamcode.pedro.procedures.MecanumTuner;
 import org.firstinspires.ftc.teamcode.pedro.procedures.Tests;
 import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelHistory;
+import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheel3Tuner;
+import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelLive;
 import org.firstinspires.ftc.teamcode.pedro.procedures.ThreeWheelTuner;
 
 public class Tuning {
+    static {
+        // Live numbers during measurements and "Take over" for a stale page connection (port 10159).
+        ThreeWheelLive.start();
+    }
+
+    @Tuner(name = "Three Wheel Tuner (3 steps)")
+    public static Procedure threeWheel3() {
+        ThreeWheelLive.start();
+        return new ThreeWheel3Tuner();
+    }
+
     @Tuner(name = "Three Wheel Tuner")
     public static Procedure threeWheelTuner() {
         return new ThreeWheelTuner();
