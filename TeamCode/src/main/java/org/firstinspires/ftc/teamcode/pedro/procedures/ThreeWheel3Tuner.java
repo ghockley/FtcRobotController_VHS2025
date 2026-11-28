@@ -192,12 +192,12 @@ public final class ThreeWheel3Tuner extends Procedure {
                 case "RESULTS":
                     if (set.forward() == null || set.strafe() == null) { notice = "Finish Forward and Strafe first."; break; }
                     results();
-                    return;
+                    break;
                 case "LOOP3": loop("LOOP3"); break;
                 case "REFINED":
                     if (set.loop3.isEmpty() && set.forward() == null && set.turnCounts == null) { notice = "Do Forward, Turn or Loop 3 first."; break; }
                     results();
-                    return;
+                    break;
                 default: notice = "Choose a step.";
             }
         }
@@ -440,18 +440,10 @@ public final class ThreeWheel3Tuner extends Procedure {
         return b;
     }
 
-    private void results() {
+    private void results() throws InterruptedException {
         Best b = best();
         ThreeWheelRefine.Params cur = current(), ref = b.p;
         String dl = enc(b.dirs[0]), dr = enc(b.dirs[1]), ds = enc(b.dirs[2]);
-        result("forwardTicksToInches", ref.forwardInPerTick);
-        result("strafeTicksToInches", ref.strafeInPerTick);
-        result("turnTicksToRadians (= forward)", ref.forwardInPerTick);
-        result("leftPodY / rightPodY / strafePodX (tape)", String.format(Locale.ROOT, "%+.4f / %+.4f / %+.4f", ref.leftPodY, ref.rightPodY, ref.strafePodX));
-        result("directions L / R / S", dl.replace("Encoder.", "") + " / " + dr.replace("Encoder.", "") + " / " + ds.replace("Encoder.", ""));
-        result("ticks/in source", b.scaleSource);
-        result("TeleOp now: forward / strafe / turn", String.format(Locale.ROOT, "%s / %s / %s", cur.forwardInPerTick, cur.strafeInPerTick,
-                Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get()));
         String when = new java.text.SimpleDateFormat("yyyy-MM-dd h:mm a", Locale.US).format(new java.util.Date());
         String stock = "// Pedro Pathing three-wheel localizer, measured " + when + " on profile " + profile + " (stock Pedro 2.x)\n" +
                 "public static ThreeWheelConstants localizerConstants = new ThreeWheelConstants()\n" +
@@ -490,8 +482,6 @@ public final class ThreeWheel3Tuner extends Procedure {
         values.addProperty("strafePodX_inches_plusIsForward", Double.parseDouble(r4(ref.strafePodX)));
         values.addProperty("ticksPerInchSource", b.scaleSource);
         String json = new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(values);
-        code(Language.JAVA, stock);
-        code(Language.JSON, json);
         StringBuilder text = new StringBuilder("Pedro Pathing three-wheel localizer numbers\nMeasured " + when + ", profile " + profile
                 + ", build " + BuildConfig.VERSION_NAME + "\n\n");
         text.append(String.format(Locale.ROOT, "                     TeleOp now             new%n"));
@@ -506,6 +496,33 @@ public final class ThreeWheel3Tuner extends Procedure {
         for (String l : b.lines) ThreeWheelLog.add("RESULTS %s", l);
         ThreeWheelLog.add("RESULTS: forward %.10f strafe %.10f turn %.10f pods L %+.4f R %+.4f S %+.4f dirs %s/%s/%s",
                 ref.forwardInPerTick, ref.strafeInPerTick, ref.forwardInPerTick, ref.leftPodY, ref.rightPodY, ref.strafePodX, dl, dr, ds);
+        // shown in our frame (user: Pedro's "Complete" screen sat below the frame and ended the session)
+        JsonObject r = new JsonObject();
+        com.google.gson.JsonArray rows = new com.google.gson.JsonArray();
+        Object[][] table = {
+                {"forwardTicksToInches", cur.forwardInPerTick, ref.forwardInPerTick},
+                {"strafeTicksToInches", cur.strafeInPerTick, ref.strafeInPerTick},
+                {"turnTicksToRadians", Constants.LOCALIZER_CONFIG_BETA.turnTicksToRadians.get(), ref.forwardInPerTick},
+                {"leftPodY (in)", r4(cur.leftPodY), r4(ref.leftPodY)},
+                {"rightPodY (in)", r4(cur.rightPodY), r4(ref.rightPodY)},
+                {"strafePodX (in)", r4(cur.strafePodX), r4(ref.strafePodX)},
+                {"directions L / R / S", enc(currentDirs()[0]).replace("Encoder.", "") + " / " + enc(currentDirs()[1]).replace("Encoder.", "") + " / " + enc(currentDirs()[2]).replace("Encoder.", ""),
+                        dl.replace("Encoder.", "") + " / " + dr.replace("Encoder.", "") + " / " + ds.replace("Encoder.", "")},
+        };
+        for (Object[] row : table) {
+            com.google.gson.JsonArray a = new com.google.gson.JsonArray();
+            for (Object o : row) a.add(String.valueOf(o));
+            rows.add(a);
+        }
+        r.add("rows", rows);
+        r.add("checks", JSON.toJsonTree(b.lines));
+        r.addProperty("source", b.scaleSource);
+        r.addProperty("stock", stock);
+        r.addProperty("team", team);
+        r.addProperty("json", json);
+        Inputs screen = inputs("Results", view("results", "RESULTS", "", r));
+        screen.s("Action").withDefault("back");
+        awaitInputs(screen);
     }
 
     // ---------------- page data ----------------

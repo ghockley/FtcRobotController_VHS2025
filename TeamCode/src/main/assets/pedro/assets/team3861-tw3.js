@@ -341,6 +341,27 @@
                 actions.append(button("Stop", () => send("stopOpMode"), true));
             }
             box.append(el("div", "tw3-live", "Waiting for live numbers…"));
+        } else if (page.phase === "results") {
+            const r = page.pending || {};
+            box.append(el("h2", "", "Pedro's numbers"));
+            p("Ticks per inch from: " + (r.source || "—") + ". Pod positions from your tape. Turn = forward (three pods).");
+            const t = el("table", "tw3-results");
+            const head = el("tr");
+            for (const h of ["Setting", "TeleOp now", "New"]) head.append(el("th", "", h));
+            t.append(head);
+            for (const row of r.rows || []) {
+                const tr = el("tr");
+                row.forEach((v, i) => tr.append(el(i ? "td" : "th", "", v)));
+                if (row[1] !== row[2]) tr.classList.add("tw3-changed");
+                t.append(tr);
+            }
+            box.append(t);
+            const ul = el("ul", "tw3-checks");
+            for (const c of r.checks || []) ul.append(el("li", "", c));
+            box.append(ul);
+            const a = el("a", "three-wheel-primary tw3-download", "Download the report (.txt)");
+            a.href = `http://${location.hostname}:${page.livePort || 10159}/results.txt`;
+            actions.append(a, button("Back to steps", () => submit("back"), true));
         } else if (page.phase === "review") {
             box.append(el("h2", "", "Review " + label));
             box.append(el("p", "three-wheel-reading", page.pending?.summary || ""));
@@ -380,6 +401,32 @@
         box.textContent = t;
     }
 
+    // the code to share: stock Pedro Pathing, this team's version, and plain JSON, each with Copy
+    function codeBlocks(r) {
+        const box = el("section", "tw3-codes");
+        for (const [title, text] of [["Stock Pedro Pathing (Constants.java)", r.stock], ["This team's Pedro (ThreeWheelConfig)", r.team], ["Plain values (JSON)", r.json]]) {
+            if (!text) continue;
+            const part = el("div", "tw3-code");
+            const top = el("div", "tw3-code-top");
+            top.append(el("b", "", title));
+            const area = document.createElement("textarea");
+            area.readOnly = true;
+            area.value = text;
+            area.rows = Math.min(16, text.split("\n").length + 1);
+            top.append(button("Copy", (e) => {
+                area.select();
+                let ok = false;
+                try { ok = document.execCommand("copy"); } catch {}
+                if (!ok && navigator.clipboard) navigator.clipboard.writeText(text).then(() => {}, () => {});
+                e.target.textContent = "Copied";
+                setTimeout(() => { e.target.textContent = "Copy"; }, 1500);
+            }));
+            part.append(top, area);
+            box.append(part);
+        }
+        return box;
+    }
+
     function logBox() {
         const box = el("section", "three-wheel-robot-log");
         box.append(el("h3", "", "Robot log"));
@@ -401,12 +448,16 @@
         h.append(button("Tune menu", () => location.assign("/")));
         header.append(h);
         deck.append(header, cards());
-        root.classList.toggle("three-wheel-native-hidden", page.phase !== "complete");
+        root.classList.add("three-wheel-native-hidden");   // everything is drawn in our frame
         const w = el("div", "tw3-main");
+        const codes = page.phase === "results" ? codeBlocks(page.pending || {}) : null;
         const editable = page.phase === "setup";
         const left = work();
-        w.append(left, drawing(editable));
-        deck.append(w, logBox());
+        w.append(left);
+        if (page.phase === "results") w.classList.add("tw3-wide"); else w.append(drawing(editable));
+        deck.append(w);
+        if (codes) deck.append(codes);
+        deck.append(logBox());
         renderLive();
     }
 })();
