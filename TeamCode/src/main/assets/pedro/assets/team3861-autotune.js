@@ -216,6 +216,10 @@
         request = packet;
         if (packet.type === "opModeRunning") {
             page = { ...page, phase: "measuring", instruction: packet.name };
+        } else if (packet.type === "confirm") {
+            // Pedro asks "ready?" before every measurement. Our cards hid that screen, so the user never saw
+            // its Continue button, and pressing Prepare again answered the wrong request (room #3913).
+            page = { ...page, phase: "confirm", confirmTitle: packet.title, confirmMessage: packet.message };
         } else if (packet.type === "complete") {
             if (page.phase === "history-menu") hide();
             else page = { ...page, phase: "complete" };
@@ -407,6 +411,10 @@
             showStatus(control, page.instruction);
             actions.append(button("Prepare measurement", () => submit("start", { Direction: direction }), true));
             actions.append(button("Choose another step", () => submit("back", { Direction: direction })));
+        } else if (page.phase === "confirm") {
+            control.append(element("h2", "", page.confirmTitle || title));
+            control.append(element("p", "", page.confirmMessage || ""));
+            actions.append(button("Continue", () => send("confirm"), true));
         } else if (page.phase === "measuring") {
             control.append(element("h2", "", page.instruction || title));
             const side = page.step === "STRAFE";
