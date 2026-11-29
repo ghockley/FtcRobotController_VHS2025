@@ -20,8 +20,25 @@ const host = args.host || "127.0.0.1";
 const buildDefault = (args.controls || "normal").toLowerCase();
 const store = args.store || path.join(process.env.LOCALAPPDATA || os.homedir(), "team3861-controls-preview", "store.json");
 
-let version = "preview";
-try { version = execFileSync("git", ["-C", repo, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim() + " (laptop preview)"; } catch (e) { /* no git */ }
+// The version shown on the page: this checkout's commit (read from .git directly when git can't run).
+function commit() {
+  try { return execFileSync("git", ["-C", repo, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch (e) { /* below */ }
+  try {
+    let git = path.join(repo, ".git");
+    if (fs.statSync(git).isFile()) git = path.resolve(repo, fs.readFileSync(git, "utf8").replace(/^gitdir:\s*/, "").trim());   // worktree
+    const common = fs.existsSync(path.join(git, "commondir"))
+      ? path.resolve(git, fs.readFileSync(path.join(git, "commondir"), "utf8").trim()) : git;
+    let head = fs.readFileSync(path.join(git, "HEAD"), "utf8").trim();
+    if (head.startsWith("ref: ")) {
+      const ref = head.slice(5);
+      const loose = [git, common].map((d) => path.join(d, ref)).find((f) => fs.existsSync(f));
+      if (loose) head = fs.readFileSync(loose, "utf8").trim();
+      else head = (fs.readFileSync(path.join(common, "packed-refs"), "utf8").split("\n").find((l) => l.endsWith(" " + ref)) || "").split(" ")[0];
+    }
+    return head.slice(0, 7) || "unknown";
+  } catch (e) { return "unknown"; }
+}
+const version = commit() + " (laptop preview)";
 
 const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 const actions = () => readJson(path.join(assets, "actions.json"));
