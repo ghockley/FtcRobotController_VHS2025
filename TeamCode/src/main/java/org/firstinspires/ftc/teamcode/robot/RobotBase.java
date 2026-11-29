@@ -149,6 +149,9 @@ public class RobotBase {
 
         shooter = new Shooter(hardwareMap.get(DcMotorEx.class, RobotConstants.Motor.FLYWHEEL),
                 hardwareMap.get(Servo.class, RobotConstants.Motor.LAUNCH_SERVO), robotId(hardwareMap));
+        if (hardwareMap.voltageSensor.iterator().hasNext()) {
+            shooter.setBattery(hardwareMap.voltageSensor.iterator().next());   // for the hold-control option
+        }
 
         flowerCollection = new FlowerCollection(hardwareMap.get(Servo.class, RobotConstants.Motor.COLLECT_SERVO),
                 hardwareMap.tryGet(Servo.class, RobotConstants.Motor.COLLECT_SERVO_2)); // optional: BetaBot has one

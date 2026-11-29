@@ -9,6 +9,7 @@ import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.robot.BetaBotMotorPortTelemetry;
 import org.firstinspires.ftc.teamcode.robot.BetaBotCapture;
 import org.firstinspires.ftc.teamcode.robot.BetaBotWheelSlip;
+import org.firstinspires.ftc.teamcode.robot.FlywheelOptionsScreen;
 import org.firstinspires.ftc.teamcode.robot.PedroPathingMecanumDrive;
 import org.firstinspires.ftc.teamcode.robot.Poses;
 import org.firstinspires.ftc.teamcode.robot.RobotBase;
@@ -29,6 +30,8 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     // Bottom row: which code is running (git commit + build time), e.g. "0f3299d built 11-25 12:55".
     private static final String CODE_KEY = "Code";
     private static final String CODE_ID = codeId();
+    // Which of Solomon's flywheel options are on (shown only when one is).
+    private static final String FLYWHEEL_OPTIONS_KEY = "FlyOp";
     private static final Set<String> DRIVER_STATION_KEYS = Set.of(STICK_KEY, "Pedro", "Drive", "X/Y Hold", "Pose",
             PedroPathingMecanumDrive.ANTI_SLIP_KEY, CODE_KEY,
             "Intake running", "Flywheel", "Drive Mode", "FLYWHEEL FAULT", "WARNING", "Error (Drawing Failed!)");
@@ -36,6 +39,7 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     private static final int DRIVER_STATION_KEY_WIDTH = 5;
 
     private RobotBase robotBase;
+    private FlywheelOptionsScreen flywheelOptions;
     private boolean showMechanismStatus;
     private BetaBotMotorPortTelemetry motorPortTelemetry;
     private BetaBotWheelSlip wheelSlip;
@@ -60,6 +64,9 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.addData("Controls", rampSetup().label + " ramps: up " + rampSetup().upMs
                 + " ms, down " + rampSetup().downMs + " ms");
         telemetryMirror.update();
+        // Solomon's flywheel options: chosen on the INIT screen, remembered per robot, all off by default.
+        flywheelOptions = new FlywheelOptionsScreen(hardwareMap.appContext, RobotBase.robotId(hardwareMap));
+        robotBase.getShooter().setOptions(flywheelOptions.options());
         showMechanismStatus = RobotBase.robotId(hardwareMap) == RobotBase.RobotId.BETABOT;
         if (showMechanismStatus) {
             motorPortTelemetry = new BetaBotMotorPortTelemetry(hardwareMap);
@@ -93,12 +100,25 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
     }
 
     @Override
+    public void init_loop() {
+        flywheelOptions.update(gamepad1, telemetryMirror);
+        telemetryMirror.update();
+        super.init_loop();
+    }
+
+    @Override
     public void start() {
         telemetryMirror.setTelemetry(telemetry);
         Set<String> keys = new HashSet<>(DRIVER_STATION_KEYS);
+        boolean flywheelOptionsOn = flywheelOptions.options().anyOn();
+        if (flywheelOptionsOn) {
+            keys.add("Fire");
+            keys.add(FLYWHEEL_OPTIONS_KEY);
+        }
         if (showMechanismStatus) {
             keys.remove("Intake running");
-            keys.remove("Flywheel");
+            // With a flywheel option on, keep its target / now / error line on the Driver Station.
+            if (!flywheelOptionsOn) keys.remove("Flywheel");
             keys.addAll(motorPortTelemetry.driverStationKeys());
             keys.add(BetaBotWheelSlip.KEY);
             keys.add(BetaBotCapture.KEY);
@@ -142,6 +162,9 @@ public class MecanumDriveTeleOp extends PanelsOpMode {
         telemetryMirror.addData("x", pose.x());
         telemetryMirror.addData("y", pose.y());
         telemetryMirror.addData("heading", heading);
+        if (flywheelOptions.options().anyOn()) {
+            telemetryMirror.addData(FLYWHEEL_OPTIONS_KEY, FlywheelOptionsScreen.summary(flywheelOptions.options()));
+        }
         telemetryMirror.addData(CODE_KEY, CODE_ID);
         telemetryMirror.update();
         super.loop();

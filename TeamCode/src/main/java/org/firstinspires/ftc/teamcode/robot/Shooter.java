@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.hardware.configuration.typecontainers.MotorConfigurationType;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.RobotLog;
@@ -72,6 +73,14 @@ public class Shooter {
     private boolean flywheelFaulted = false;
     private final ElapsedTime faultTimer = new ElapsedTime();
 
+    // Optional behaviors from Solomon's TeleOp (all off = the code above and below runs as before).
+    private FlywheelOptions options = new FlywheelOptions();
+    private final double flywheelPerMotor;   // AlphaBot 10:16 sprockets, BetaBot direct
+    private VoltageSensor battery;           // for HOLD_CONTROL's battery compensation (optional)
+    private double targetFlywheelRpm = FlywheelOptions.START_TARGET_RPM;   // REAL_RPM's target
+    private double holdPower;
+    private boolean fireLatched;
+
     public Shooter(DcMotorEx flywheel, Servo fireServo) {
         this(flywheel, fireServo, RobotBase.RobotId.UNKNOWN);
     }
@@ -79,6 +88,7 @@ public class Shooter {
     Shooter(DcMotorEx flywheel, Servo fireServo, RobotBase.RobotId robotId) {
         this.flywheel = flywheel;
         this.fireServo = fireServo;
+        this.flywheelPerMotor = FlywheelOptions.flywheelPerMotor(robotId);
         // BetaBot's corrected encoder harness reports positive counts in its firing direction.
         flywheelVelocitySign = robotId == RobotBase.RobotId.BETABOT ? 1 : -1;
         // Keep the config-default direction (FORWARD): verified on the robot
@@ -181,6 +191,12 @@ public class Shooter {
         if (TELEOP_MODE) {
             dpadUp.update(gamepad.dpad_up);
             dpadDown.update(gamepad.dpad_down);
+            if (options.isOn(FlywheelOptions.Option.REAL_RPM)) {
+                // REAL_RPM: D-pad changes the real flywheel speed by 100 RPM, within this robot's limits.
+                double step = dpadUp.pressed() ? FlywheelOptions.RPM_STEP
+                        : dpadDown.pressed() ? -FlywheelOptions.RPM_STEP : 0;
+                targetFlywheelRpm = FlywheelOptions.clampTarget(targetFlywheelRpm + step, flywheelPerMotor);
+            } else
             // dpad up and down can change flywheel power by 5% of max power
             if (dpadUp.pressed()) {
                 flywheelPower = Range.clip(flywheelPower + 0.01, minFlywheelPower, maxFlywheelPower);
@@ -190,7 +206,11 @@ public class Shooter {
 
             flywheelRunning = (gamepad.left_trigger > triggerDZ);
             if (flywheelRunning) {
-                startFlywheel(telemetryMirror, flywheelPower);
+                if (options.isOn(FlywheelOptions.Option.REAL_RPM) || options.isOn(FlywheelOptions.Option.HOLD_CONTROL)) {
+                    runFlywheelWithOptions(telemetryMirror);
+                } else {
+                    startFlywheel(telemetryMirror, flywheelPower);
+                }
                 flywheelFailsafe(telemetryMirror);
             } else {
                 stop(telemetryMirror);
@@ -211,12 +231,16 @@ public class Shooter {
             fireButton.update(gamepad.x);
             telemetryMirror.addData("Fire Button", fireButton.isHeld() ? "held" : "-");
             telemetryMirror.addData("Fire Servo Pos", fireServo.getPosition());
+            boolean fireHeld = fireButton.isHeld();
+            if (options.isOn(FlywheelOptions.Option.FIRE_WAITS)) {
+                fireHeld = fireWaitsForSpeed(fireHeld, telemetryMirror);
+            }
             // Hold the fire position the whole time the button is held (re-commanding
             // it every loop), then keep holding until firePeriodMs has elapsed since
             // the LAST fire command, using a dedicated timer. Measuring the hold with
             // time-between-loops breaks when the opmode loop runs slower than the hold
             // period: the next loop exhausts the budget and immediately resets.
-            if (fireButton.isHeld()) {
+            if (fireHeld) {
                 fire(telemetryMirror);
                 fireTimer.reset();
             } else if (fireTimer.milliseconds() >= firePeriodMs) {
@@ -228,6 +252,84 @@ public class Shooter {
 
     public void stop(TelemetryMirror telemetry) {
         stopFlywheel(telemetry);
+    }
+
+    /** Which of Solomon's flywheel behaviors are on (set before START). */
+    public void setOptions(FlywheelOptions options) {
+        this.options = options == null ? new FlywheelOptions() : options;
+    }
+
+    /** Battery sensor for HOLD_CONTROL's voltage compensation (without it, power is not scaled). */
+    public void setBattery(VoltageSensor battery) {
+        this.battery = battery;
+    }
+
+    /** Real flywheel RPM in the firing direction, from the motor encoder and this robot's sprockets. */
+    double measuredFlywheelRpm() {
+        return flywheel.getVelocity() * flywheelVelocitySign / FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION
+                * flywheelPerMotor;
+    }
+
+    /** The real flywheel RPM being asked for, in either mode. */
+    double targetFlywheelRpm() {
+        return options.isOn(FlywheelOptions.Option.REAL_RPM) ? targetFlywheelRpm
+                : flywheelPower * flywheelSpeedRpm * flywheelPerMotor;
+    }
+
+    /**
+     * REAL_RPM and/or HOLD_CONTROL. The target is real flywheel RPM (REAL_RPM) or, as before, a percent
+     * of 4414 motor RPM. HOLD_CONTROL drives raw power (Solomon's full-power / hold); otherwise the SDK's
+     * velocity control runs as before. targetVelocity is kept up to date so the failsafe still works, and
+     * after an encoder fault the flywheel falls back to plain power like the original Shooter.
+     */
+    private void runFlywheelWithOptions(TelemetryMirror telemetryMirror) {
+        double targetRpm = targetFlywheelRpm();
+        double motorRpm = targetRpm / flywheelPerMotor;
+        targetVelocity = motorRpm * FLYWHEEL_RPM_2_CLICKS_PER_SECOND_CONVERSION * flywheelVelocitySign;
+        double measuredRpm = measuredFlywheelRpm();
+        String how;
+        if (!use_encoder) {
+            double power = Range.clip(motorRpm / flywheelSpeedRpm, minFlywheelPower, maxFlywheelPower);
+            flywheel.setPower(power);
+            how = String.format(Locale.ROOT, "encoder fault: plain power %.0f%%", power * 100);
+        } else if (options.isOn(FlywheelOptions.Option.HOLD_CONTROL)) {
+            if (flywheel.getMode() != DcMotor.RunMode.RUN_WITHOUT_ENCODER) {
+                flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);   // encoder is still read
+            }
+            double volts = battery == null ? 0.0 : battery.getVoltage();
+            holdPower = FlywheelOptions.holdControlPower(targetRpm, measuredRpm, flywheelPerMotor, volts);
+            flywheel.setPower(holdPower);
+            how = String.format(Locale.ROOT, "power %.2f%s", holdPower, holdPower >= 1.0 ? " FULL" : "");
+        } else {
+            flywheel.setVelocity(targetVelocity);
+            how = "SDK velocity";
+        }
+        telemetryMirror.addData(FLYWHEEL, String.format(Locale.ROOT, "target %.0f, now %.0f, error %+.0f RPM, %s",
+                targetRpm, measuredRpm, targetRpm - measuredRpm, how));
+    }
+
+    /**
+     * FIRE_WAITS: holding X opens the servo once the flywheel is within 500 RPM of target, then keeps it
+     * open (even through the dip of a shot) until X or the flywheel trigger is released. After an encoder
+     * fault the speed can't be read, so X fires as before.
+     */
+    private boolean fireWaitsForSpeed(boolean fireHeld, TelemetryMirror telemetryMirror) {
+        if (!fireHeld || !flywheelRunning) {
+            fireLatched = false;
+            return false;
+        }
+        if (!use_encoder) {
+            telemetryMirror.addData("Fire", "encoder fault: fires without waiting");
+            return true;
+        }
+        if (!fireLatched && FlywheelOptions.atFireSpeed(measuredFlywheelRpm(), targetFlywheelRpm())) {
+            fireLatched = true;
+        }
+        if (!fireLatched) {
+            telemetryMirror.addData("Fire", String.format(Locale.ROOT, "waiting for %.0f RPM",
+                    Math.max(targetFlywheelRpm() - FlywheelOptions.FIRE_MARGIN_RPM, 0.0)));
+        }
+        return fireLatched;
     }
 
     /** Short command text for the BetaBot Cmd row: off, a target RPM, or a power percent. */
