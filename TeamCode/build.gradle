@@ -70,6 +70,12 @@ android {
         versionName getBranchName() + "_" + getCommitCount() + "_" + shortGitCommitSha
         buildConfigField "String", "APP_BUILD_TIME", '"' + (new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.ROOT).format(new Date())) + '"'
         buildConfigField "boolean", "IS_PRODUCTION", "false"
+        // Starting control map (assets/controls/maps/<name>.json): gradlew assembleDebug -Pcontrols=solo
+        def controls = (project.findProperty('controls') ?: 'normal').toString().toLowerCase(Locale.ROOT)
+        if (!file("src/main/assets/controls/maps/${controls}.json").exists()) {
+            throw new GradleException("-Pcontrols=${controls}: no control map src/main/assets/controls/maps/${controls}.json")
+        }
+        buildConfigField "String", "CONTROLS", '"' + controls + '"'
     }
 
     testOptions {

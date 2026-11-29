@@ -1,0 +1,16 @@
+{
+  "name": "Solo",
+  "about": "One controller (gamepad 1), Solomon's One Controller TeleOp layout on the team code: his ramps, flywheel in real RPM with full-power-below / hold-above, fire waits for speed, B toggles intake idle reverse.",
+  "bind": {
+    "drive": "1:left_stick", "turn": "1:right_stick",
+    "speed100": "none", "speed75": "none", "speed50": "none", "speed25": "none",
+    "speedFaster": "1:dpad_left", "speedSlower": "1:dpad_right",
+    "holdPosition": "1:left_stick_button", "turnHold": "1:right_stick_button", "antiSlip": "none",
+    "rampSlower": "1:left_bumper", "rampFaster": "1:right_bumper", "rampDownModifier": "none",
+    "capture": "1:back",
+    "intake": "1:right_trigger", "intakeReverse": "none", "idleReverseToggle": "1:b",
+    "flywheel": "1:left_trigger", "fire": "1:x", "flywheelUp": "1:dpad_up", "flywheelDown": "1:dpad_down",
+    "flower": "1:a", "aim": "1:y"
+  },
+  "settings": {"rampUpMs": 200, "rampDownMs": 167, "flywheel": ["REAL_RPM", "HOLD_CONTROL", "FIRE_WAITS"]}
+}

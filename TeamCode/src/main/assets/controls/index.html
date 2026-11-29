@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team 3861 Controls</title>
+<link rel="stylesheet" href="controls.css">
+</head>
+<body>
+<header>
+  <h1>Controls</h1>
+  <span id="version" class="badge"></span>
+  <span id="robot" class="badge"></span>
+  <span id="live" class="badge off">Live: —</span>
+</header>
+<main>
+  <section id="maps" class="bar"></section>
+  <section id="mapHead">
+    <div class="row">
+      <h2 id="mapName"></h2>
+      <span id="mapTags"></span>
+      <span class="grow"></span>
+      <button id="useBtn" class="primary">Use this map on the robot</button>
+      <button id="copyBtn">Copy</button>
+      <button id="saveBtn" class="primary">Save</button>
+      <button id="deleteBtn" class="danger">Delete</button>
+      <button id="exportBtn">Export</button>
+      <label class="button">Import<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+    </div>
+    <p id="mapAbout" class="about"></p>
+    <div id="copyRow" class="row hidden">
+      New name <input id="copyName" maxlength="24"> <button id="copyOk" class="primary">Make the copy</button>
+      <button id="copyCancel">Cancel</button>
+    </div>
+    <div id="message" class="message hidden"></div>
+    <div id="problems"></div>
+  </section>
+  <section id="pads"></section>
+  <section class="cols">
+    <div id="table"></div>
+    <div id="settings"></div>
+  </section>
+  <p class="foot">The robot keeps the maps made here (each Control Hub its own). TeleOp uses the chosen map from its
+    next INIT. "Controls test (moves nothing)" on the Driver Station lights up the buttons here without driving.
+    Start and Guide stay with the Driver Station (gamepad pairing), so they can't be used.</p>
+</main>
+<script src="controls.js"></script>
+</body>
+</html>

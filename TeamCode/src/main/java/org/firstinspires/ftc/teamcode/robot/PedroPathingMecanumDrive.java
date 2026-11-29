@@ -96,6 +96,7 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
 
     private double driveSpeedModifier = 1.0;
     private RampSetup rampSetup = RampSetup.NORMAL;
+    private String rampLabel = RampSetup.NORMAL.label;
     private int rampUpTimeMs = RampSetup.NORMAL.upMs;
     private int rampDownTimeMs = RampSetup.NORMAL.downMs;
     private double forwardCommand;
@@ -122,8 +123,14 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
     /** Sets the starting ramps for a control setup (call before START; the bumpers adjust from here). */
     public void setRampSetup(RampSetup setup) {
         rampSetup = setup;
-        rampUpTimeMs = setup.upMs;
-        rampDownTimeMs = setup.downMs;
+        setRampTimes(setup.label, setup.upMs, setup.downMs);
+    }
+
+    /** Starting ramps from a control map (its name shows on the Drive line). */
+    public void setRampTimes(String label, int upMs, int downMs) {
+        rampLabel = label;
+        rampUpTimeMs = Range.clip(upMs, 0, MAX_RAMP_MS);
+        rampDownTimeMs = Range.clip(downMs, 0, MAX_RAMP_MS);
     }
 
     public RampSetup getRampSetup() { return rampSetup; }
@@ -225,7 +232,7 @@ public class PedroPathingMecanumDrive implements IMecanumDrive {
         telemetryMirror.addData("Drive ramp up (LB slower / RB faster)", rampUp);
         telemetryMirror.addData("Drive ramp down (hold X with LB/RB)", rampDown);
         telemetryMirror.addData("Drive", Math.round(driveSpeed * 100) + "% / up " + rampUp + " / down " + rampDown
-                + " (" + rampSetup.label + ")");
+                + " (" + rampLabel + ")");
     }
 
     static double stickRampFraction(double forward, double strafe, double forwardDelta, double strafeDelta,

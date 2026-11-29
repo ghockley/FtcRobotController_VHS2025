@@ -104,7 +104,7 @@ public final class ThreeWheel3Tuner extends Procedure {
             try {
                 prefs = AppUtil.getDefContext().getSharedPreferences("team3861-three-wheel-3", Context.MODE_PRIVATE);
                 profile = ThreeWheelStore.activeProfile();
-                RobotBase.RobotId id = RobotBase.robotIdForConfig(profile);
+                RobotBase.RobotId id = RobotBase.robotIdFor(RobotBase.controlHubSerial(), profile == null ? "" : profile);   // hub first, like TeleOp (AlphaBot's config is "2026")
                 robotConfig = Constants.localizerConfigFor(id);
                 String cfgName = robotConfig == Constants.LOCALIZER_CONFIG_BETA ? "LOCALIZER_CONFIG_BETA" : "LOCALIZER_CONFIG_ALPHA";
                 robotLabel = (id == RobotBase.RobotId.BETABOT ? "BetaBot" : id == RobotBase.RobotId.ALPHABOT ? "AlphaBot"

@@ -1,0 +1,16 @@
+{
+  "name": "Normal",
+  "about": "Two controllers: gamepad 1 drives, gamepad 2 runs intake, flywheel, fire, flower and aim. The team TeleOp as it was.",
+  "bind": {
+    "drive": "1:left_stick", "turn": "1:right_stick",
+    "speed100": "1:dpad_up", "speed75": "1:dpad_right", "speed50": "1:dpad_down", "speed25": "1:dpad_left",
+    "speedFaster": "none", "speedSlower": "none",
+    "holdPosition": "1:left_trigger", "turnHold": "1:right_trigger", "antiSlip": "1:b",
+    "rampSlower": "1:left_bumper", "rampFaster": "1:right_bumper", "rampDownModifier": "1:x",
+    "capture": "1:back",
+    "intake": "2:right_trigger", "intakeReverse": "2:right_bumper", "idleReverseToggle": "none",
+    "flywheel": "2:left_trigger", "fire": "2:x", "flywheelUp": "2:dpad_up", "flywheelDown": "2:dpad_down",
+    "flower": "2:a", "aim": "2:y"
+  },
+  "settings": {"rampUpMs": 400, "rampDownMs": 200, "flywheel": []}
+}

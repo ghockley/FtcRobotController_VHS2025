@@ -60,7 +60,7 @@ public class RobotBase {
     }
 
     /** This Control Hub's serial number, or null if it can't be read. */
-    static String controlHubSerial() {
+    public static String controlHubSerial() {
         try {
             @SuppressWarnings("deprecation") String serial = android.os.Build.SERIAL;
             if (serial != null && !serial.isEmpty() && !"unknown".equalsIgnoreCase(serial)) {

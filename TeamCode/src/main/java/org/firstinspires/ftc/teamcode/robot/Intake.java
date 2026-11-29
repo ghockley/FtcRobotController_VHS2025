@@ -16,6 +16,8 @@ public class Intake {
     final double intakeFwdPower = -1.0;
     final double intakeRevPower = 0.2;
     final double triggerDZ = 0.25;
+    /** Solomon's idle reverse: with it on, the intake motor (not the assistant) runs backwards at 20% when idle. */
+    private boolean idleReverse;
 
     public Intake(DcMotor intakeBase, DcMotor intakeAssistant) {
         this.motor = intakeBase;
@@ -33,9 +35,22 @@ public class Intake {
             loadBallToShooter(telemetryMirror);
         } else if (gamepad.right_bumper) {
             momentaryReverse(telemetryMirror);
+        } else if (idleReverse) {
+            intakeAssistant.setPower(0);
+            motor.setPower(intakeRevPower);
+            telemetryMirror.addData("Intake", "idle reverse");
         } else {
             stop(telemetryMirror);
         }
+    }
+
+    /** Set every loop by TeleOp from the control map (off unless the map has the idle-reverse toggle). */
+    public void setIdleReverse(boolean on) {
+        idleReverse = on;
+    }
+
+    public boolean isIdleReverse() {
+        return idleReverse;
     }
 
     public void stop(TelemetryMirror telemetryMirror) {
